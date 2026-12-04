@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     s3_endpoint_url: str = "http://localhost:9000"
     s3_bucket: str = "grag-documents"
+    s3_access_key: str = "minio"
+    s3_secret_key: str = "change-me"
+    s3_region: str = "us-east-1"
+    max_upload_mb: int = 30
 
 @lru_cache
 def get_settings() -> Settings:
