@@ -39,13 +39,15 @@ def register(payload: RegisterRequest, db: DbSession):
         role="viewer",
         is_active=False,
     )
+    db.add(user)
+    db.flush()
+
     token = secrets.token_urlsafe(32)
     verification = EmailVerification(
         user_id=user.id,
         token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
         expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
     )
-    db.add(user)
     db.add(verification)
     db.commit()
 
