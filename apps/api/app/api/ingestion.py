@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, require_roles
@@ -15,7 +15,7 @@ router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 def retry_ingestion(
     document_id: UUID,
     db: DbSession,
-    _user: Annotated[User, require_roles("administrator", "manager", "analyst")],
+    _user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))],
 ):
     document = db.get(Document, document_id)
     if document is None:
