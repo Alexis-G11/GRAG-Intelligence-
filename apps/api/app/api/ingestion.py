@@ -1,0 +1,25 @@
+from typing import Annotated
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
+from app.api.deps import CurrentUser, DbSession, require_roles
+from app.models import Document, IngestionJob, User
+from app.workers.ingestion import ingest_document
+
+router = APIRouter(prefix="/ingestion", tags=["ingestion"])
+
+@router.post("/{document_id}/retry", status_code=202)
+def retry_ingestion(document_id: str, db: DbSession, _user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))]):
+    document = db.get(Document, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    document.status = "queued"
+    document.processing_error = None
+    db.add(IngestionJob(document_id=document.id, stage="queued"))
+    db.commit()
+    task = ingest_document.delay(str(document.id))
+    return {"document_id": str(document.id), "task_id": task.id, "status": "queued"}
+
+@router.get("/jobs")
+def ingestion_jobs(db: DbSession, _user: CurrentUser, limit: int = 50):
+    rows = db.scalars(select(IngestionJob).order_by(IngestionJob.created_at.desc()).limit(min(max(limit, 1), 100))).all()
+    return [{"id": str(row.id), "document_id": str(row.document_id), "stage": row.stage, "attempts": row.attempts, "error_message": row.error_message, "created_at": row.created_at, "completed_at": row.completed_at} for row in rows]
