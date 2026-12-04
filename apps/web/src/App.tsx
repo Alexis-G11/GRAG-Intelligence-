@@ -4,7 +4,7 @@ import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, L
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 type Role = "administrator" | "manager" | "analyst" | "viewer";
-type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
+type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
 type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings";
 type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
@@ -46,7 +46,7 @@ export default function App() {
     const verificationToken = new URLSearchParams(window.location.search).get("verify");
     if (!verificationToken) return;
     window.history.replaceState({}, "", window.location.pathname);
-    fetch(API + "/api/v1/auth/verify-email?token=" + encodeURIComponent(verificationToken), { method: "POST" })
+    fetch(API + "/api/v1/auth/verify-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: verificationToken }) })
       .then(async (response) => {
         const data = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(data.detail ?? "Email verification failed.");
@@ -245,7 +245,7 @@ function Login({
             <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); }}>Back to Sign In</button>
           </div>
         )}
-        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email before signing in.</small>}
+        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email and receive administrator approval before signing in.</small>}
       </form>
     </div>
   );
@@ -293,7 +293,7 @@ function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
  useEffect(()=>{load();},[token]);
  async function create(e:FormEvent){e.preventDefault();try{await request("/users",token,{method:"POST",body:JSON.stringify({email,full_name:name,password,role})});setEmail("");setName("");setPassword("");await load();}catch(e){onError((e as Error).message);}}
  async function update(id:string,patch:string){try{await request("/users/"+id+"/"+patch,token,{method:"PATCH"});await load();}catch(e){onError((e as Error).message);}}
- return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ characters)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.is_active?"Active":"Inactive"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
+ return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ characters)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.email_verified ? "Email verified" : "Email not verified"} · {user.is_active ? "Active" : "Awaiting approval"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
 }
 
 function Jobs({token,onError}:{token:string;onError:(v:string)=>void}){const [jobs,setJobs]=useState<any[]>([]);useEffect(()=>{request("/ingestion/jobs",token).then(setJobs).catch(e=>onError(e.message));},[token]);return <><div className="eyebrow">PROCESSING</div><h1>Activity</h1><p className="intro">Monitor document ingestion jobs and processing failures.</p><div className="panel">{jobs.length===0?<p className="muted">No ingestion activity yet.</p>:jobs.map(job=><div className="job-row" key={job.id}><div><b>{job.stage}</b><small>{job.document_id} · {new Date(job.created_at).toLocaleString()}</small>{job.error_message&&<p className="error-text">{job.error_message}</p>}</div><span className={"pill "+job.stage}>{job.attempts} attempts</span></div>)}</div></>;}
