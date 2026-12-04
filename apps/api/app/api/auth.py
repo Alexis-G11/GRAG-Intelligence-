@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.core.security import create_access_token, create_refresh_token, hash_password, hash_refresh_token, verify_password
 from app.models import AuthSession, EmailVerification, User
 from app.services.email import email_delivery_configured, send_verification_email
-from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest, RegisterRequest, RegisterResponse, TokenResponse, UserCreate, UserOut
+from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest, RegisterRequest, RegisterResponse, TokenResponse, UserCreate, UserOut, VerifyEmailRequest
 
 router = APIRouter(tags=["authentication"])
 ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
@@ -67,8 +67,8 @@ def register(payload: RegisterRequest, db: DbSession):
 
 
 @router.post("/auth/verify-email")
-def verify_email(token: str, db: DbSession):
-    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+def verify_email(payload: VerifyEmailRequest, db: DbSession):
+    token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     verification = db.scalar(
         select(EmailVerification)
         .where(EmailVerification.token_hash == token_hash)
@@ -89,7 +89,7 @@ def verify_email(token: str, db: DbSession):
     user.email_verified = True
     verification.used_at = now
     db.commit()
-    return {"message": "Email verified. You can now sign in."}
+    return {"message": "Email verified. Your account is now awaiting administrator approval."}
 
 
 def issue_session(db: Session, user: User) -> TokenResponse:
