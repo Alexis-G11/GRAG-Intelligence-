@@ -24,6 +24,13 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 20
     refresh_token_days: int = 14
+    llm_provider: str = "openai-compatible"
+    llm_api_key: str = ""
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = ""
+    embedding_model: str = ""
+    embedding_dimensions: int = 1536
+    ocr_enabled: bool = True
     bootstrap_admin_email: str = ""
     bootstrap_admin_name: str = "System Administrator"
     bootstrap_admin_password: str = ""
