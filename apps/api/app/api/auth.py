@@ -6,6 +6,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
@@ -40,8 +41,12 @@ def register(payload: RegisterRequest, db: DbSession):
         is_active=False,
         email_verified=False,
     )
-    db.add(user)
-    db.flush()
+    try:
+        db.add(user)
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        return RegisterResponse(message=generic_message)
 
     token = secrets.token_urlsafe(32)
     verification = EmailVerification(
@@ -132,7 +137,7 @@ def refresh_tokens(payload: RefreshRequest, db: DbSession):
     if session is None or session.revoked_at is not None or session.expires_at <= now:
         raise HTTPException(status_code=401, detail="Refresh token is invalid or expired")
     user = db.get(User, session.user_id)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not user.email_verified:
         raise HTTPException(status_code=401, detail="User account is unavailable")
     session.revoked_at = now
     # Commit revocation before issuing a replacement so concurrent refreshes cannot reuse it.
