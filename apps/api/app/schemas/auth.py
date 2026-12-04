@@ -47,7 +47,7 @@ class UserCreate(BaseModel):
             "uppercase letter": any(char.isupper() for char in value),
             "lowercase letter": any(char.islower() for char in value),
             "number": any(char.isdigit() for char in value),
-            "special character": any(not char.isalnum() for char in value),
+            "special character": any(not char.isalnum() and not char.isspace() for char in value),
         }
         missing = [label for label, present in requirements.items() if not present]
         if missing:
@@ -74,7 +74,7 @@ class RegisterRequest(BaseModel):
             "uppercase letter": any(char.isupper() for char in value),
             "lowercase letter": any(char.islower() for char in value),
             "number": any(char.isdigit() for char in value),
-            "special character": any(not char.isalnum() for char in value),
+            "special character": any(not char.isalnum() and not char.isspace() for char in value),
         }
         missing = [label for label, present in requirements.items() if not present]
         if missing:
