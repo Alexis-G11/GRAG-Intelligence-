@@ -28,11 +28,20 @@ def ensure_bucket() -> None:
 
 
 def store_upload(filename: str, content: bytes) -> tuple[str, str]:
-    suffix = Path(filename).suffix.lower()
+    suffix = Path(filename).suffix.lower()[:12]
     key = f"originals/{uuid4().hex}{suffix}"
     checksum = hashlib.sha256(content).hexdigest()
     _client().put_object(Bucket=settings.s3_bucket, Key=key, Body=content)
     return key, checksum
+
+
+def get_object_bytes(key: str) -> bytes:
+    response = _client().get_object(Bucket=settings.s3_bucket, Key=key)
+    return response["Body"].read()
+
+
+def put_text_object(key: str, content: str) -> None:
+    _client().put_object(Bucket=settings.s3_bucket, Key=key, Body=content.encode("utf-8"), ContentType="text/plain; charset=utf-8")
 
 
 def delete_object(key: str) -> None:
