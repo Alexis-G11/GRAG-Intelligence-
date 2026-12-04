@@ -10,6 +10,7 @@ from app.api.deps import CurrentUser, DbSession, require_roles
 from app.models import User
 from app.services.documents import create_document, delete_document_record, get_document, list_documents
 from app.services.storage import delete_object, store_upload
+from app.workers.ingestion import ingest_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 ALLOWED_TYPES = {
@@ -91,7 +92,9 @@ async def upload_document(
 ):
     content = await file.read(MAX_FILE_SIZE + 1)
     try:
-        return _save_one(db, file, content, collection_id, user)
+        document = _save_one(db, file, content, collection_id, user)
+        ingest_document.delay(str(document.id))
+        return document
     except HTTPException:
         raise
     except ValueError as exc:
@@ -116,6 +119,7 @@ async def bulk_upload(
         content = await file.read(MAX_FILE_SIZE + 1)
         try:
             document = _save_one(db, file, content, collection_id, user)
+            ingest_document.delay(str(document.id))
             results.append(BulkUploadItem(filename=file.filename or "document", document=document))
         except HTTPException as exc:
             results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
