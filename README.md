@@ -47,7 +47,7 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 - Passwords must be at least 12 characters and include uppercase, lowercase, a number, and a special character. Passwords are hashed with Argon2; plaintext passwords are never stored.
 - New accounts receive a one-time email verification link that expires after 24 hours.
 - This is a private, single-organisation deployment. Verified self-registered accounts remain pending until an administrator activates them, and receive the least-privileged `viewer` role by default.
-- Create the first administrator from the API container with `grag-admin create-admin --email admin@example.com --name "System Administrator"`. The CLI prompts for a strong password.
+- Create the first administrator with `docker compose run --rm api grag-admin create-admin --email admin@example.com --name "System Administrator"`. The CLI prompts for a strong password.
 - Configure SMTP on the API service before enabling registration: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_USE_TLS`. Set `WEB_ORIGIN` to the public frontend URL so verification links return to the correct application.
 - Administrators can review verified accounts under **Users & Access** and activate approved users.
 
