@@ -46,7 +46,11 @@ class BulkUploadItem(BaseModel):
 
 def _validate_upload(file: UploadFile, content: bytes) -> str:
     content_type = file.content_type or "application/octet-stream"
-    if content_type not in ALLOWED_TYPES:
+    suffix = (file.filename or "").lower().rsplit(".", 1)[-1]
+    allowed_extensions = {"pdf", "docx", "txt", "md", "html", "htm", "csv", "xlsx"}
+    if suffix not in allowed_extensions:
+        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {file.filename}")
+    if content_type not in ALLOWED_TYPES and content_type != "application/octet-stream":
         raise HTTPException(status_code=415, detail=f"Unsupported file type: {file.filename}")
     if not content:
         raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
@@ -149,6 +153,7 @@ def remove_document(
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     key = document.storage_key
+    text_key = document.extracted_text_key
     try:
         delete_document_graph(str(document.id))
     except Exception as exc:
@@ -156,6 +161,8 @@ def remove_document(
     delete_document_record(db, document)
     try:
         delete_object(key)
+        if text_key:
+            delete_object(text_key)
     except Exception:
         # A later maintenance task will remove orphaned objects.
         pass
