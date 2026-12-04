@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -7,10 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.core.config import settings
-from app.core.security import (
-    create_access_token, create_refresh_token, hash_password,
-    hash_refresh_token, verify_password,
-)
+from app.core.security import create_access_token, create_refresh_token, hash_password, hash_refresh_token, verify_password
 from app.models import AuthSession, User
 from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest, TokenResponse, UserCreate, UserOut
 
@@ -20,14 +18,12 @@ ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
 
 def issue_session(db: Session, user: User) -> TokenResponse:
     refresh = create_refresh_token()
-    session = AuthSession(
+    db.add(AuthSession(
         user_id=user.id,
         refresh_token_hash=hash_refresh_token(refresh),
         expires_at=datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_days),
-    )
-    db.add(session)
+    ))
     db.commit()
-    db.refresh(user)
     return TokenResponse(
         access_token=create_access_token(str(user.id)),
         refresh_token=refresh,
@@ -47,7 +43,11 @@ def login(payload: LoginRequest, db: DbSession):
 @router.post("/auth/refresh", response_model=TokenResponse)
 def refresh_tokens(payload: RefreshRequest, db: DbSession):
     token_hash = hash_refresh_token(payload.refresh_token)
-    session = db.scalar(select(AuthSession).where(AuthSession.refresh_token_hash == token_hash))
+    session = db.scalar(
+        select(AuthSession)
+        .where(AuthSession.refresh_token_hash == token_hash)
+        .with_for_update()
+    )
     now = datetime.now(timezone.utc)
     if session is None or session.revoked_at is not None or session.expires_at <= now:
         raise HTTPException(status_code=401, detail="Refresh token is invalid or expired")
@@ -55,8 +55,9 @@ def refresh_tokens(payload: RefreshRequest, db: DbSession):
     if user is None or not user.is_active:
         raise HTTPException(status_code=401, detail="User account is unavailable")
     session.revoked_at = now
-    result = issue_session(db, user)
-    return result
+    # Commit revocation before issuing a replacement so concurrent refreshes cannot reuse it.
+    db.commit()
+    return issue_session(db, user)
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -92,6 +93,8 @@ def create_user(
     email = payload.email.lower()
     if payload.role not in ALLOWED_ROLES or payload.role == "administrator":
         raise HTTPException(status_code=422, detail="Choose a permitted non-administrator role")
+    if not payload.full_name.strip():
+        raise HTTPException(status_code=422, detail="Full name is required")
     if db.scalar(select(User).where(User.email == email)):
         raise HTTPException(status_code=409, detail="A user with this email already exists")
     user = User(email=email, full_name=payload.full_name.strip(), password_hash=hash_password(payload.password), role=payload.role)
@@ -103,7 +106,7 @@ def create_user(
 
 @router.patch("/users/{user_id}/role", response_model=UserOut)
 def update_user_role(
-    user_id: str,
+    user_id: UUID,
     role: str,
     db: DbSession,
     admin: Annotated[User, Depends(require_roles("administrator"))],
@@ -123,7 +126,7 @@ def update_user_role(
 
 @router.patch("/users/{user_id}/active", response_model=UserOut)
 def set_user_active(
-    user_id: str,
+    user_id: UUID,
     active: bool,
     db: DbSession,
     admin: Annotated[User, Depends(require_roles("administrator"))],
