@@ -164,7 +164,7 @@ function Login({
     { label: "One uppercase letter (A-Z)", valid: /[A-Z]/.test(password) },
     { label: "One lowercase letter (a-z)", valid: /[a-z]/.test(password) },
     { label: "One number (0-9)", valid: /[0-9]/.test(password) },
-    { label: "One special character (!@#$%)", valid: /[^A-Za-z0-9]/.test(password) },
+    { label: "One special character (!@#$%)", valid: /[^A-Za-z0-9\\s]/.test(password) },
   ];
   const passwordIsValid = passwordRules.every((rule) => rule.valid);
 
