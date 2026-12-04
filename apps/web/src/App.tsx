@@ -140,9 +140,19 @@ function Assistant({token,searchOnly=false,onError}:{token:string;searchOnly?:bo
 
 function Graph({token,onError}:{token:string;onError:(v:string)=>void}){
  const [graph,setGraph]=useState<any>({nodes:[],edges:[]});
+ const [selected,setSelected]=useState<string|null>(null);
  useEffect(()=>{request("/graph/overview",token).then(setGraph).catch(e=>onError((e as Error).message));},[token]);
- const nodeMap=useMemo(()=>new Map(graph.nodes.map((n:any)=>[n.id,n])),[graph]);
- return <><div className="eyebrow">CONNECTED KNOWLEDGE</div><h1>Knowledge graph</h1><p className="intro">Explore extracted documents, entities and their recorded relationships.</p><div className="panel graph-panel"><div className="table-head"><h3>Graph overview</h3><span>{graph.nodes.length} nodes · {graph.edges.length} relationships</span></div>{graph.nodes.length===0?<p className="muted">No graph data yet. Upload and successfully index documents first.</p>:<div className="graph-list">{graph.nodes.map((node:any)=><div className="graph-node" key={node.id}><span className="node-dot"/><b>{node.label}</b><small>{node.labels?.join(", ")} · {node.type}</small></div>)}</div>}{graph.edges.slice(0,100).map((edge:any,i:number)=><div className="edge-row" key={i}>{nodeMap.get(edge.source)?.label??edge.source} <span>→ {edge.label} →</span> {nodeMap.get(edge.target)?.label??edge.target}</div>)}</div></>;
+ const layout=useMemo(()=>{
+   const width=900,height=520, nodes=graph.nodes as any[];
+   const positioned=nodes.map((node:any,index:number)=>{
+     const angle=(2*Math.PI*index)/Math.max(nodes.length,1);
+     const radius=nodes.length>28?Math.min(210,90+nodes.length*2):170;
+     return {...node,x:width/2+Math.cos(angle)*radius,y:height/2+Math.sin(angle)*radius};
+   });
+   return {width,height,nodes:positioned,byId:new Map(positioned.map((n:any)=>[n.id,n]))};
+ },[graph]);
+ const active=layout.nodes.find((n:any)=>n.id===selected);
+ return <><div className="eyebrow">CONNECTED KNOWLEDGE</div><h1>Knowledge graph</h1><p className="intro">Explore documents, extracted entities and relationships. Select a node to inspect it.</p><div className="panel graph-panel"><div className="table-head"><h3>Knowledge network</h3><span>{graph.nodes.length} nodes · {graph.edges.length} relationships</span></div>{graph.nodes.length===0?<p className="muted">No graph data yet. Upload and successfully index documents first.</p>:<div className="graph-canvas"><svg viewBox="0 0 900 520" role="img" aria-label="Knowledge graph showing documents, entities and their relationships"><g>{graph.edges.map((edge:any,index:number)=>{const source=layout.byId.get(edge.source) as any;const target=layout.byId.get(edge.target) as any;if(!source||!target)return null;return <g key={index}><line x1={source.x} y1={source.y} x2={target.x} y2={target.y} className="graph-edge"/><text x={(source.x+target.x)/2} y={(source.y+target.y)/2-4} className="graph-edge-label">{edge.label}</text></g>;})}</g><g>{layout.nodes.map((node:any)=>{const document=node.labels?.includes("Document");return <g key={node.id} transform={"translate("+node.x+" "+node.y+")"} onClick={()=>setSelected(node.id)} className="graph-node-mark" role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")setSelected(node.id);}}><circle r={document?13:10} className={document?"graph-document-node": "graph-entity-node"}/><text y={document?30:27} textAnchor="middle" className="graph-node-label">{String(node.label??"").slice(0,24)}</text></g>;})}</g></svg></div>}{active&&<div className="selected-node"><b>{active.label}</b><span>{active.labels?.join(", ")} · {active.type}</span><button className="danger-link" onClick={()=>setSelected(null)}>Clear selection</button></div>}</div></>;
 }
 
 function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
