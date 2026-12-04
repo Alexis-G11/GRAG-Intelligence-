@@ -1,8 +1,10 @@
 from functools import lru_cache
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
     app_name: str = "GRAG Intelligence"
     app_env: str = "development"
     app_debug: bool = False
@@ -18,9 +20,18 @@ class Settings(BaseSettings):
     s3_secret_key: str = "change-me"
     s3_region: str = "us-east-1"
     max_upload_bytes: int = 30 * 1024 * 1024
+    jwt_secret: str = "replace-this-development-secret-before-deployment"
+    jwt_algorithm: str = "HS256"
+    access_token_minutes: int = 20
+    refresh_token_days: int = 14
+    bootstrap_admin_email: str = ""
+    bootstrap_admin_name: str = "System Administrator"
+    bootstrap_admin_password: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
 
 settings = get_settings()
