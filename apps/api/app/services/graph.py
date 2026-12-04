@@ -74,7 +74,22 @@ def search_graph_chunks(query_vector: list[float], limit: int = 8) -> list[dict]
             "CALL db.index.vector.queryNodes('chunk_embedding', $limit, $embedding) "
             "YIELD node, score MATCH (d:Document)-[:HAS_CHUNK]->(node) "
             "RETURN node.id AS chunk_id, node.content AS content, node.page_number AS page_number, "
-            "d.id AS document_id, d.filename AS filename, score ORDER BY score DESC",
+            "d.id AS document_id, d.filename AS filename, score, 'vector' AS retrieval_method "
+            "ORDER BY score DESC",
             limit=limit, embedding=query_vector,
         )
-        return [record.data() for record in records]
+        seed_hits = [record.data() for record in records]
+        seed_ids = [hit["chunk_id"] for hit in seed_hits]
+        if not seed_ids:
+            return []
+        expanded, _, _ = driver.execute_query(
+            "MATCH (seed:Chunk) WHERE seed.id IN $seed_ids "
+            "MATCH (seed)-[:MENTIONS]->(:Entity)-[:RELATED_TO*1..2]-(:Entity)<-[:MENTIONS]-(neighbor:Chunk) "
+            "WHERE NOT neighbor.id IN $seed_ids "
+            "MATCH (d:Document)-[:HAS_CHUNK]->(neighbor) "
+            "RETURN DISTINCT neighbor.id AS chunk_id, neighbor.content AS content, "
+            "neighbor.page_number AS page_number, d.id AS document_id, d.filename AS filename, "
+            "0.25 AS score, 'graph_expansion' AS retrieval_method LIMIT $limit",
+            seed_ids=seed_ids, limit=limit,
+        )
+        return seed_hits + [record.data() for record in expanded]
