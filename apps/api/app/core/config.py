@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     s3_access_key: str = "minio"
     s3_secret_key: str = "change-me"
     s3_region: str = "us-east-1"
-    max_upload_mb: int = 30
+    max_upload_bytes: int = 30 * 1024 * 1024
 
 @lru_cache
 def get_settings() -> Settings:
