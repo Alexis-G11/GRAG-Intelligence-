@@ -1,6 +1,7 @@
+from app.models.auth_session import AuthSession
 from app.models.collection import Collection
 from app.models.document import Document
 from app.models.ingestion_job import IngestionJob
 from app.models.user import User
 
-__all__ = ["Collection", "Document", "IngestionJob", "User"]
+__all__ = ["AuthSession", "Collection", "Document", "IngestionJob", "User"]
