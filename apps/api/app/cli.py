@@ -19,12 +19,17 @@ def create_admin(email: str, full_name: str) -> None:
             raise SystemExit("An administrator already exists. Use the authenticated user-management API.")
         if db.scalar(select(User).where(User.email == email.lower())):
             raise SystemExit("That email address is already registered.")
-        db.add(User(email=email.lower(), full_name=full_name, password_hash=hash_password(password), role="administrator"))
+        db.add(User(
+            email=email.lower(),
+            full_name=full_name,
+            password_hash=hash_password(password),
+            role="administrator",
+        ))
         db.commit()
     print(f"Administrator account created for {email}.")
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = argparse.ArgumentParser(description="GRAG Intelligence administrative commands")
     sub = parser.add_subparsers(dest="command", required=True)
     admin = sub.add_parser("create-admin")
@@ -33,3 +38,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "create-admin":
         create_admin(args.email, args.name)
+
+
+if __name__ == "__main__":
+    main()
