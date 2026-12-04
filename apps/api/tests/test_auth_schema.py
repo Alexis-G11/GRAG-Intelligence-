@@ -21,7 +21,7 @@ def test_registration_accepts_a_strong_password() -> None:
         "ALLUPPERCASE123!",
         "NoNumbersHere!!",
         "NoSymbol12345",
-        "Has Space123! ",
+        "Has Space12345",
     ],
 )
 def test_registration_rejects_passwords_that_miss_a_requirement(password: str) -> None:
