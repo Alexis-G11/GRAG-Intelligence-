@@ -20,11 +20,21 @@ services:
       NEO4J_AUTH: ${NEO4J_AUTH:-neo4j/change-this-local-password}
     ports: ["7474:7474", "7687:7687"]
     volumes: [neo4j_data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_PASSWORD:-change-this-local-password}\" 'RETURN 1' >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     ports: ["6379:6379"]
     volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
   minio:
     image: minio/minio:latest
     command: server /data --console-address ":9001"
@@ -51,7 +61,7 @@ services:
       neo4j:
         condition: service_started
       redis:
-        condition: service_started
+        condition: service_healthy
       minio:
         condition: service_started
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
@@ -69,7 +79,7 @@ services:
       postgres:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       neo4j:
         condition: service_started
       minio:
