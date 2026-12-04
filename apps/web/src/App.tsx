@@ -1,39 +1,85 @@
-import { useEffect, useState } from "react";
-import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users } from "lucide-react";
+import type { FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users, UploadCloud, Send, RefreshCw, LogOut } from "lucide-react";
 
+const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+type Role = "administrator" | "manager" | "analyst" | "viewer";
+type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
+type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
 type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings";
+type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
 const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
-  { name: "Overview", icon: LayoutDashboard, group: "WORKSPACE" },
-  { name: "Documents", icon: Files, group: "WORKSPACE" },
-  { name: "Search", icon: FileSearch, group: "WORKSPACE" },
-  { name: "AI Assistant", icon: Sparkles, group: "INTELLIGENCE" },
-  { name: "Knowledge Graph", icon: GitBranch, group: "INTELLIGENCE" },
-  { name: "Activity", icon: Activity, group: "ADMINISTRATION" },
-  { name: "Users & Access", icon: Users, group: "ADMINISTRATION" },
-  { name: "Settings", icon: Settings, group: "ADMINISTRATION" },
+  { name: "Overview", icon: LayoutDashboard, group: "WORKSPACE" }, { name: "Documents", icon: Files, group: "WORKSPACE" },
+  { name: "Search", icon: FileSearch, group: "WORKSPACE" }, { name: "AI Assistant", icon: Sparkles, group: "INTELLIGENCE" },
+  { name: "Knowledge Graph", icon: GitBranch, group: "INTELLIGENCE" }, { name: "Activity", icon: Activity, group: "ADMINISTRATION" },
+  { name: "Users & Access", icon: Users, group: "ADMINISTRATION" }, { name: "Settings", icon: Settings, group: "ADMINISTRATION" },
 ];
-const descriptions: Record<Page, string> = {
-  Overview: "A connected view of your organisation's knowledge.",
-  Documents: "Upload and organise the files your organisation needs to understand.",
-  Search: "Find information across documents with clear source references.",
-  "AI Assistant": "Ask connected questions and receive answers grounded in your source material.",
-  "Knowledge Graph": "Explore entities, relationships, and the documents that support them.",
-  Activity: "Review document processing and important workspace events.",
-  "Users & Access": "Manage workspace users and their permissions.",
-  Settings: "Configure storage, AI providers, and system preferences.",
-};
+
+async function request(path: string, token: string, init: RequestInit = {}) {
+  const response = await fetch(API + "/api/v1" + path, {
+    ...init,
+    headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + token, ...init.headers },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail ?? "Request failed (" + response.status + ")");
+  }
+  return response.status === 204 ? null : response.json();
+}
 
 export default function App() {
+  const [session, setSession] = useState<Session | null>(() => {
+    const raw = sessionStorage.getItem("grag-session");
+    return raw ? JSON.parse(raw) as Session : null;
+  });
   const [page, setPage] = useState<Page>("Overview");
   const [api, setApi] = useState("checking");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
   useEffect(() => {
+    fetch(API + "/api/v1/health").then((r) => { if (!r.ok) throw new Error(); setApi("online"); }).catch(() => setApi("offline"));
+  }, []);
+
+  useEffect(() => {
+    if (!session) return;
     let active = true;
-    fetch(`${import.meta.env.VITE_API_URL ?? "http://localhost:8000"}/api/v1/health`)
-      .then((response) => { if (!response.ok) throw new Error("API unavailable"); if (active) setApi("online"); })
-      .catch(() => { if (active) setApi("offline"); });
+    request("/auth/me", session.access_token).then((user: User) => {
+      if (active) setSession((current) => current ? { ...current, user } : null);
+    }).catch(() => {
+      if (active) {
+        sessionStorage.removeItem("grag-session");
+        setSession(null);
+      }
+    });
     return () => { active = false; };
   }, []);
 
+  function saveSession(next: Session) {
+    sessionStorage.setItem("grag-session", JSON.stringify(next));
+    setSession(next);
+  }
+  async function signOut() {
+    if (session) {
+      try { await fetch(API + "/api/v1/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: session.refresh_token }) }); } catch { /* local sign-out still proceeds */ }
+    }
+    sessionStorage.removeItem("grag-session");
+    setSession(null);
+    setPage("Overview");
+  }
+  async function login(email: string, password: string) {
+    setError("");
+    try {
+      const response = await fetch(API + "/api/v1/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail ?? "Login failed");
+      saveSession(data);
+    } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
+  }
+
+  if (!session) return <Login api={api} error={error} onLogin={login} />;
+  const canManage = session.user.role === "administrator" || session.user.role === "manager";
+  const canUpload = canManage || session.user.role === "analyst";
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -41,32 +87,82 @@ export default function App() {
         <div className="workspace"><span>W</span><div><b>Workspace</b><small>Private deployment</small></div><ChevronDown size={15} /></div>
         {["WORKSPACE", "INTELLIGENCE", "ADMINISTRATION"].map((group) => (
           <section className="nav-group" key={group}><label>{group}</label>
-            {pages.filter((item) => item.group === group).map(({ name, icon: Icon }) => (
-              <button key={name} className={page === name ? "nav active" : "nav"} onClick={() => setPage(name)}><Icon size={17} />{name}</button>
+            {pages.filter((item) => item.group === group && (item.name !== "Users & Access" || session.user.role === "administrator") && (item.name !== "Settings" || canManage)).map(({ name, icon: Icon }) => (
+              <button key={name} className={page === name ? "nav active" : "nav"} onClick={() => { setPage(name); setError(""); setNotice(""); }}><Icon size={17} />{name}</button>
             ))}
           </section>
         ))}
-        <div className="sidebar-foot"><ShieldCheck size={17} /><span>Private workspace<small>Your data stays in your deployment</small></span></div>
+        <div className="sidebar-foot"><ShieldCheck size={17} /><span>Private workspace<small>Data in your organisation's deployment</small></span></div>
+        <button className="profile-button" onClick={signOut}><span className="avatar">{session.user.full_name.slice(0,1).toUpperCase()}</span><span><b>{session.user.full_name}</b><small>{session.user.role}</small></span><LogOut size={16}/></button>
       </aside>
       <main>
-        <header><span>Workspace　/　<b>{page}</b></span><span className={`api ${api}`}>● API {api}</span></header>
+        <header><span>Workspace　/　<b>{page}</b></span><span className={"api " + api}>● API {api}</span></header>
         <div className="content">
-          <div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div>
-          <h1>{page === "Overview" ? <>Good work starts with <em>understanding.</em></> : page}</h1>
-          <p className="intro">{page === "Overview" ? "Search across your organisation's knowledge, connect information, and find answers hidden between documents." : descriptions[page]}</p>
-          {page === "Overview" ? (
-            <>
-              <div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br />The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => setPage("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30} /></div><span className="bubble one"><Files />Documents</span><span className="bubble two"><GitBranch />Relationships</span><span className="bubble three"><Sparkles />Insights</span></div></div>
-              <div className="section-title"><div><h3>Your workspace</h3><p>A clear view of the knowledge you have connected.</p></div><button className="link" onClick={() => setPage("Documents")}>View library →</button></div>
-              <div className="stats">
-                {[[Files, "Documents", "—", "No documents indexed yet"], [GitBranch, "Knowledge entities", "—", "Built from your documents"], [BookOpen, "Collections", "—", "Organise your library"], [Search, "Searches this week", "—", "Usage appears when enabled"]].map(([Icon, label, value, note]: any) => <div className="stat" key={label}><div>{label}<Icon size={17} /></div><strong>{value}</strong><small>{note}</small></div>)}
-              </div>
-              <div className="lower"><section className="panel"><h3>Start building your knowledge base</h3><p>Three steps from documents to connected intelligence.</p><ol><li><b>Add your documents</b><small>Upload individual files or import a larger library.</small></li><li><b>Connect the dots</b><small>Extract entities and relationships with source provenance.</small></li><li><b>Ask better questions</b><small>Search naturally and explore evidence-backed answers.</small></li></ol></section><section className="panel"><h3>System status</h3><p>Local service connection</p><div className="status-row">Web application <b>Running</b></div><div className="status-row">Backend API <b>{api}</b></div><div className="status-row">Knowledge graph <b>Not configured</b></div><div className="status-row">Document index <b>Not configured</b></div></section></div>
-            </>
-          ) : <section className="empty"><Sparkles size={24} /><h3>This workspace area is being built</h3><p>{descriptions[page]} This section will be connected to working backend features in the next implementation stages. No sample data is presented as real activity.</p></section>}
+          {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
+          {page === "Overview" && <Overview onNavigate={setPage} />}
+          {page === "Documents" && <Documents token={session.access_token} canUpload={canUpload} onNotice={setNotice} onError={setError} />}
+          {page === "AI Assistant" && <Assistant token={session.access_token} onError={setError} />}
+          {page === "Search" && <Assistant token={session.access_token} searchOnly onError={setError} />}
+          {page === "Knowledge Graph" && <Graph token={session.access_token} onError={setError} />}
+          {page === "Users & Access" && session.user.role === "administrator" && <UsersPanel token={session.access_token} onError={setError} />}
+          {page === "Activity" && <Jobs token={session.access_token} onError={setError} />}
+          {page === "Settings" && <SettingsPanel user={session.user} />}
           <footer>GRAG Intelligence · Private by design · Connected knowledge</footer>
         </div>
       </main>
     </div>
   );
 }
+
+function Login({ api, error, onLogin }: { api: string; error: string; onLogin: (email: string, password: string) => void }) {
+  const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
+  return <div className="login-screen"><form className="login-card" onSubmit={(e) => { e.preventDefault(); onLogin(email, password); }}><div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div><h1>Welcome back.</h1><p>Sign in to your organisation's knowledge workspace.</p>{error && <div className="alert error">{error}</div>}<label>Email address<input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)}/></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}/></label><button className="primary" type="submit">Sign in</button><small className="muted">API connection: {api}. The administrator account is created from the server CLI.</small></form></div>;
+}
+
+function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
+  return <><div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div><h1>Good work starts with <em>understanding.</em></h1><p className="intro">Search across your organisation's knowledge, connect information, and find answers hidden between documents.</p><div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br/>The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => onNavigate("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30}/></div><span className="bubble one"><Files/>Documents</span><span className="bubble two"><GitBranch/>Relationships</span><span className="bubble three"><Sparkles/>Insights</span></div></div><div className="section-title"><div><h3>Your workspace</h3><p>Open the library to upload and manage organisational files.</p></div><button className="link" onClick={() => onNavigate("Documents")}>Open library →</button></div><div className="stats"><div className="stat"><div>Document library<Files/></div><strong>Open</strong><small>Upload and track processing</small></div><div className="stat"><div>AI research<Sparkles/></div><strong>Ready</strong><small>Requires configured model provider</small></div><div className="stat"><div>Knowledge graph<GitBranch/></div><strong>Explore</strong><small>After documents are indexed</small></div><div className="stat"><div>Administration<Users/></div><strong>Manage</strong><small>Users and workspace roles</small></div></div></>;
+}
+
+function Documents({ token, canUpload, onNotice, onError }: { token: string; canUpload: boolean; onNotice: (v:string)=>void; onError:(v:string)=>void }) {
+  const [documents,setDocuments]=useState<Doc[]>([]); const [busy,setBusy]=useState(false); const [files,setFiles]=useState<FileList|null>(null);
+  async function load(){ try{setDocuments(await request("/documents",token));}catch(e){onError((e as Error).message);} }
+  useEffect(()=>{load();},[token]);
+  async function upload(){ if(!files?.length)return; setBusy(true);onError("");try{const form=new FormData();Array.from(files).forEach(file=>form.append("files",file));const result=await request("/documents/bulk-upload",token,{method:"POST",body:form});const succeeded=result.filter((item:any)=>item.document).length;onNotice("Uploaded "+succeeded+" of "+result.length+" files. Processing continues in the background.");setFiles(null);await load();}catch(e){onError((e as Error).message);}finally{setBusy(false);} }
+  async function remove(id:string){if(!window.confirm("Delete this document and its extracted knowledge?"))return;try{await request("/documents/"+id,token,{method:"DELETE"});await load();onNotice("Document removed.");}catch(e){onError((e as Error).message);}}
+  return <><div className="page-head"><div><div className="eyebrow">WORKSPACE LIBRARY</div><h1>Documents</h1><p className="intro">Upload, organise and monitor your source documents.</p></div><button className="secondary" onClick={load}><RefreshCw size={15}/> Refresh</button></div>{canUpload&&<div className="panel upload-panel"><div><UploadCloud size={24}/><div><b>Add documents in a batch</b><p>PDF, DOCX, TXT, Markdown, HTML, CSV and XLSX. Up to 30 MB per file, 50 per batch.</p></div></div><input type="file" multiple accept=".pdf,.docx,.txt,.md,.html,.htm,.csv,.xlsx" onChange={e=>setFiles(e.target.files)}/><button className="primary" disabled={!files?.length||busy} onClick={upload}>{busy?"Uploading…":"Upload "+(files?.length??0)+" file(s)"}</button></div>}<div className="panel"><div className="table-head"><h3>Document library</h3><span>{documents.length} files</span></div>{documents.length===0?<p className="muted">No documents have been uploaded yet.</p>:<div className="table-wrap"><table><thead><tr><th>File</th><th>Size</th><th>Status</th><th>Added</th><th/></tr></thead><tbody>{documents.map(doc=><tr key={doc.id}><td><b>{doc.filename}</b></td><td>{(doc.size_bytes/1024/1024).toFixed(2)} MB</td><td><span className={"pill "+doc.status}>{doc.status}</span></td><td>{new Date(doc.created_at).toLocaleDateString()}</td><td>{canUpload&&<button className="danger-link" onClick={()=>remove(doc.id)}>Delete</button>}</td></tr>)}</tbody></table></div>}</div></>;
+}
+
+function Assistant({token,searchOnly=false,onError}:{token:string;searchOnly?:boolean;onError:(v:string)=>void}){
+ const [question,setQuestion]=useState("");const [answer,setAnswer]=useState<any>(null);const [busy,setBusy]=useState(false);
+ async function ask(e:FormEvent){e.preventDefault();if(!question.trim())return;setBusy(true);onError("");try{const result=await request("/assistant/ask",token,{method:"POST",body:JSON.stringify({question})});setAnswer(result);}catch(err){onError((err as Error).message);}finally{setBusy(false);}}
+ return <><div className="eyebrow">{searchOnly?"EVIDENCE SEARCH":"CONVERSATIONAL GRAPHRAG"}</div><h1>{searchOnly?"Search your knowledge":"Ask your documents."}</h1><p className="intro">Answers are generated from indexed passages and include document-level evidence references.</p><form className="ask-form" onSubmit={ask}><textarea value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Ask a question that may connect information across multiple documents…" rows={3}/><button className="primary" disabled={busy||question.trim().length<3}>{busy?"Researching…":<><Send size={15}/> Ask</>}</button></form>{answer&&<div className="panel answer-panel"><div className="table-head"><h3>Answer</h3><span className={answer.insufficient_evidence?"pill failed":"pill indexed"}>{answer.insufficient_evidence?"Insufficient evidence":"Evidence retrieved"}</span></div><p className="answer-text">{answer.answer}</p><h3>Sources</h3>{answer.sources.map((source:any)=><div className="source" key={source.chunk_id}><b>[{source.label}] {source.filename??source.document_id}</b><small>{source.page_number?"Page "+source.page_number:"Page not available"} · Chunk {source.chunk_id}</small><p>{source.content}</p></div>)}</div>}</>;
+}
+
+function Graph({token,onError}:{token:string;onError:(v:string)=>void}){
+ const [graph,setGraph]=useState<any>({nodes:[],edges:[]});
+ const [selected,setSelected]=useState<string|null>(null);
+ useEffect(()=>{request("/graph/overview",token).then(setGraph).catch(e=>onError((e as Error).message));},[token]);
+ const layout=useMemo(()=>{
+   const width=900,height=520, nodes=graph.nodes as any[];
+   const positioned=nodes.map((node:any,index:number)=>{
+     const angle=(2*Math.PI*index)/Math.max(nodes.length,1);
+     const radius=nodes.length>28?Math.min(210,90+nodes.length*2):170;
+     return {...node,x:width/2+Math.cos(angle)*radius,y:height/2+Math.sin(angle)*radius};
+   });
+   return {width,height,nodes:positioned,byId:new Map(positioned.map((n:any)=>[n.id,n]))};
+ },[graph]);
+ const active=layout.nodes.find((n:any)=>n.id===selected);
+ return <><div className="eyebrow">CONNECTED KNOWLEDGE</div><h1>Knowledge graph</h1><p className="intro">Explore documents, extracted entities and relationships. Select a node to inspect it.</p><div className="panel graph-panel"><div className="table-head"><h3>Knowledge network</h3><span>{graph.nodes.length} nodes · {graph.edges.length} relationships</span></div>{graph.nodes.length===0?<p className="muted">No graph data yet. Upload and successfully index documents first.</p>:<div className="graph-canvas"><svg viewBox="0 0 900 520" role="img" aria-label="Knowledge graph showing documents, entities and their relationships"><g>{graph.edges.map((edge:any,index:number)=>{const source=layout.byId.get(edge.source) as any;const target=layout.byId.get(edge.target) as any;if(!source||!target)return null;return <g key={index}><line x1={source.x} y1={source.y} x2={target.x} y2={target.y} className="graph-edge"/><text x={(source.x+target.x)/2} y={(source.y+target.y)/2-4} className="graph-edge-label">{edge.label}</text></g>;})}</g><g>{layout.nodes.map((node:any)=>{const document=node.labels?.includes("Document");return <g key={node.id} transform={"translate("+node.x+" "+node.y+")"} onClick={()=>setSelected(node.id)} className="graph-node-mark" role="button" tabIndex={0} onKeyDown={e=>{if(e.key==="Enter"||e.key===" ")setSelected(node.id);}}><circle r={document?13:10} className={document?"graph-document-node": "graph-entity-node"}/><text y={document?30:27} textAnchor="middle" className="graph-node-label">{String(node.label??"").slice(0,24)}</text></g>;})}</g></svg></div>}{active&&<div className="selected-node"><b>{active.label}</b><span>{active.labels?.join(", ")} · {active.type}</span><button className="danger-link" onClick={()=>setSelected(null)}>Clear selection</button></div>}</div></>;
+}
+
+function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
+ const [users,setUsers]=useState<User[]>([]);const [email,setEmail]=useState("");const [name,setName]=useState("");const [password,setPassword]=useState("");const [role,setRole]=useState<Role>("viewer");
+ async function load(){try{setUsers(await request("/users",token));}catch(e){onError((e as Error).message);}}
+ useEffect(()=>{load();},[token]);
+ async function create(e:FormEvent){e.preventDefault();try{await request("/users",token,{method:"POST",body:JSON.stringify({email,full_name:name,password,role})});setEmail("");setName("");setPassword("");await load();}catch(e){onError((e as Error).message);}}
+ async function update(id:string,patch:string){try{await request("/users/"+id+"/"+patch,token,{method:"PATCH"});await load();}catch(e){onError((e as Error).message);}}
+ return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ characters)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.is_active?"Active":"Inactive"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
+}
+
+function Jobs({token,onError}:{token:string;onError:(v:string)=>void}){const [jobs,setJobs]=useState<any[]>([]);useEffect(()=>{request("/ingestion/jobs",token).then(setJobs).catch(e=>onError(e.message));},[token]);return <><div className="eyebrow">PROCESSING</div><h1>Activity</h1><p className="intro">Monitor document ingestion jobs and processing failures.</p><div className="panel">{jobs.length===0?<p className="muted">No ingestion activity yet.</p>:jobs.map(job=><div className="job-row" key={job.id}><div><b>{job.stage}</b><small>{job.document_id} · {new Date(job.created_at).toLocaleString()}</small>{job.error_message&&<p className="error-text">{job.error_message}</p>}</div><span className={"pill "+job.stage}>{job.attempts} attempts</span></div>)}</div></>;}
+function SettingsPanel({user}:{user:User}){return <><div className="eyebrow">SYSTEM CONFIGURATION</div><h1>Settings</h1><p className="intro">Deployment settings are managed by the server operator.</p><div className="panel"><h3>Signed-in account</h3><p>{user.full_name} · {user.email}</p><p className="muted">Role: {user.role}</p><p className="muted">AI provider keys, database credentials and storage secrets are configured on the backend and are never exposed in this browser.</p></div></>;}

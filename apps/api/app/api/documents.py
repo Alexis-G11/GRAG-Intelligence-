@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -5,19 +6,26 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
-from app.db.session import get_db
+from app.api.deps import CurrentUser, DbSession, require_roles
+from app.models import User
 from app.services.documents import create_document, delete_document_record, get_document, list_documents
+from app.services.graph import delete_document_graph
 from app.services.storage import delete_object, store_upload
+from app.workers.ingestion import ingest_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
-DbSession = Annotated[Session, Depends(get_db)]
 ALLOWED_TYPES = {
-    "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword", "text/plain", "text/markdown", "text/html", "text/csv",
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/msword",
+    "text/plain",
+    "text/markdown",
+    "text/html",
+    "text/csv",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 MAX_FILE_SIZE = 30 * 1024 * 1024
+
 
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -27,56 +35,135 @@ class DocumentOut(BaseModel):
     size_bytes: int
     status: str
     collection_id: UUID | None
-    created_at: object
+    created_at: datetime
 
-@router.get("", response_model=list[DocumentOut])
-def documents_list(db: DbSession, limit: int = 50, offset: int = 0):
-    return list_documents(db, min(max(limit, 1), 100), max(offset, 0))
 
-@router.post("/upload", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
-async def upload_document(
-    db: DbSession,
-    file: Annotated[UploadFile, File()],
-    collection_id: Annotated[UUID | None, Form()] = None,
-):
+class BulkUploadItem(BaseModel):
+    filename: str
+    document: DocumentOut | None = None
+    error: str | None = None
+
+
+def _validate_upload(file: UploadFile, content: bytes) -> str:
     content_type = file.content_type or "application/octet-stream"
-    if content_type not in ALLOWED_TYPES:
-        raise HTTPException(status_code=415, detail="This file type is not supported yet")
-    content = await file.read(MAX_FILE_SIZE + 1)
+    suffix = (file.filename or "").lower().rsplit(".", 1)[-1]
+    allowed_extensions = {"pdf", "docx", "txt", "md", "html", "htm", "csv", "xlsx"}
+    if suffix not in allowed_extensions:
+        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {file.filename}")
+    if content_type not in ALLOWED_TYPES and content_type != "application/octet-stream":
+        raise HTTPException(status_code=415, detail=f"Unsupported file type: {file.filename}")
     if not content:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+        raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail="Maximum upload size is 30 MB")
+        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {file.filename}")
+    return content_type
+
+
+def _save_one(db: Session, file: UploadFile, content: bytes, collection_id: UUID | None, user: User):
+    content_type = _validate_upload(file, content)
     key = None
     try:
         key, checksum = store_upload(file.filename or "document", content)
-        document = create_document(
-            db, filename=file.filename or "document", content_type=content_type,
-            storage_key=key, checksum=checksum, size_bytes=len(content),
+        return create_document(
+            db,
+            filename=file.filename or "document",
+            content_type=content_type,
+            storage_key=key,
+            checksum=checksum,
+            size_bytes=len(content),
             collection_id=collection_id,
+            uploaded_by=user.id,
         )
-        return document
-    except ValueError as exc:
-        if key:
-            delete_object(key)
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception:
         if key:
             try:
                 delete_object(key)
             except Exception:
                 pass
-        raise HTTPException(status_code=503, detail="Document storage or database is unavailable")
+        raise
+
+
+@router.get("", response_model=list[DocumentOut])
+def documents_list(db: DbSession, _user: CurrentUser, limit: int = 50, offset: int = 0):
+    return list_documents(db, min(max(limit, 1), 100), max(offset, 0))
+
+
+@router.post("/upload", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
+async def upload_document(
+    db: DbSession,
+    user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))],
+    file: Annotated[UploadFile, File()],
+    collection_id: Annotated[UUID | None, Form()] = None,
+):
+    content = await file.read(MAX_FILE_SIZE + 1)
+    try:
+        document = _save_one(db, file, content, collection_id, user)
+        try:
+            ingest_document.delay(str(document.id))
+        except Exception:
+            document.status = "queued"
+            db.commit()
+        return document
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Document storage or database is unavailable") from exc
+
+
+@router.post("/bulk-upload", response_model=list[BulkUploadItem], status_code=207)
+async def bulk_upload(
+    db: DbSession,
+    user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))],
+    files: Annotated[list[UploadFile], File()],
+    collection_id: Annotated[UUID | None, Form()] = None,
+):
+    if not files:
+        raise HTTPException(status_code=400, detail="Select at least one file")
+    if len(files) > 50:
+        raise HTTPException(status_code=413, detail="Maximum 50 files per batch")
+    results = []
+    for file in files:
+        content = await file.read(MAX_FILE_SIZE + 1)
+        try:
+            document = _save_one(db, file, content, collection_id, user)
+            try:
+                ingest_document.delay(str(document.id))
+            except Exception:
+                document.status = "queued"
+                db.commit()
+            results.append(BulkUploadItem(filename=file.filename or "document", document=document))
+        except HTTPException as exc:
+            results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
+        except ValueError as exc:
+            results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc)))
+        except Exception:
+            results.append(BulkUploadItem(filename=file.filename or "document", error="Storage or database error"))
+    return results
+
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
-def remove_document(document_id: UUID, db: DbSession):
+def remove_document(
+    document_id: UUID,
+    db: DbSession,
+    _user: Annotated[User, Depends(require_roles("administrator", "manager"))],
+):
     document = get_document(db, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
-    key = delete_document_record(db, document)
+    key = document.storage_key
+    text_key = document.extracted_text_key
+    try:
+        delete_document_graph(str(document.id))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not safely remove the document from the knowledge graph") from exc
+    delete_document_record(db, document)
     try:
         delete_object(key)
+        if text_key:
+            delete_object(text_key)
     except Exception:
-        # The record is removed; orphan cleanup will be handled by a maintenance job.
+        # A later maintenance task will remove orphaned objects.
         pass
     return None

@@ -1,0 +1,5 @@
+# Optional system OCR support for scanned PDFs.
+# Install the OS packages tesseract-ocr and poppler-utils as well.
+PyMuPDF>=1.24,<2
+pytesseract>=0.3.13,<1
+Pillow>=10,<13
