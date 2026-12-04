@@ -16,10 +16,15 @@ def _client() -> Client:
 def ensure_bucket() -> None:
     client = _client()
     buckets = client.storage.list_buckets()
-    if not any(bucket.get("name") == settings.supabase_storage_bucket for bucket in buckets):
+    exists = any(
+        (bucket.get("name") if isinstance(bucket, dict) else getattr(bucket, "name", None))
+        == settings.supabase_storage_bucket
+        for bucket in buckets
+    )
+    if not exists:
         client.storage.create_bucket(
             settings.supabase_storage_bucket,
-            options={"public": False, "file_size_limit": 31457280},
+            options={"public": False, "file_size_limit": "30MB"},
         )
 
 
