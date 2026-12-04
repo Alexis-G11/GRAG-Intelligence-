@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from uuid import uuid4
 
 from celery import shared_task
 from sqlalchemy import delete
@@ -30,7 +29,7 @@ def ingest_document(self, document_id: str) -> dict:
         document.status = "processing"
         document.processing_error = None
         db.commit()
-        filename, content_type, storage_key = document.filename, document.content_type, document.storage_key
+        filename, content_type, storage_key, checksum = document.filename, document.content_type, document.storage_key, document.checksum_sha256
 
     try:
         raw = get_object_bytes(storage_key)
@@ -54,7 +53,7 @@ def ingest_document(self, document_id: str) -> dict:
                 graph_chunks.append({"id": str(row.id), "ordinal": row.ordinal, "page_number": row.page_number, "content": row.content, "embedding": vector})
             db.commit()
         ensure_graph_schema()
-        upsert_document_chunks({"id": document_id, "filename": filename, "checksum": ""}, graph_chunks)
+        upsert_document_chunks({"id": document_id, "filename": filename, "checksum": checksum}, graph_chunks)
         for chunk in graph_chunks:
             extraction = extract_entities_and_relations(chunk["content"])
             upsert_extracted_knowledge(document_id, chunk["id"], extraction)
