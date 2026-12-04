@@ -99,8 +99,12 @@ def ingest_document(self, document_id: str) -> dict:
                 document.status = "failed"
                 document.processing_error = str(exc)[:2000]
             if job:
-                job.stage = "failed"
                 job.error_message = str(exc)[:2000]
-                job.completed_at = datetime.now(timezone.utc)
+                job.completed_at = None
+                job.stage = "retrying" if self.request.retries < self.max_retries else "failed"
+            if document:
+                document.status = "queued" if self.request.retries < self.max_retries else "failed"
             db.commit()
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=exc)
         raise
