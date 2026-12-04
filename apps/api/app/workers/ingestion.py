@@ -29,34 +29,55 @@ def ingest_document(self, document_id: str) -> dict:
         document.status = "processing"
         document.processing_error = None
         db.commit()
-        filename, content_type, storage_key, checksum = document.filename, document.content_type, document.storage_key, document.checksum_sha256
+        filename, content_type = document.filename, document.content_type
+        storage_key, checksum = document.storage_key, document.checksum_sha256
 
     try:
         raw = get_object_bytes(storage_key)
         pages = extract_document(filename, content_type, raw)
         chunks = chunk_pages(pages)
         if not chunks:
-            raise ValueError("No readable text was found. If this is a scanned PDF, check that OCR (Tesseract) is installed and configured.")
+            raise ValueError("No readable text was found. If this is a scanned PDF, check OCR support and Tesseract installation.")
         extracted = "\n\n".join(page["content"] for page in pages if page["content"])
         text_key = f"extracted/{document_id}.txt"
         put_text_object(text_key, extracted)
-        vectors = create_embeddings([chunk["content"] for chunk in chunks])
+
+        vectors = []
+        for start in range(0, len(chunks), 64):
+            vectors.extend(create_embeddings([chunk["content"] for chunk in chunks[start:start + 64]]))
         if len(vectors) != len(chunks):
             raise RuntimeError("Embedding provider returned an unexpected number of vectors")
-        graph_chunks = []
+
+        ensure_graph_schema()
         with SessionLocal() as db:
             db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+            graph_chunks = []
             for chunk, vector in zip(chunks, vectors):
-                row = DocumentChunk(document_id=document_id, ordinal=chunk["ordinal"], page_number=chunk["page_number"], section=chunk["section"], content=chunk["content"], token_count=chunk["token_count"])
+                row = DocumentChunk(
+                    document_id=document_id, ordinal=chunk["ordinal"],
+                    page_number=chunk["page_number"], section=chunk["section"],
+                    content=chunk["content"], token_count=chunk["token_count"],
+                )
                 db.add(row)
                 db.flush()
-                graph_chunks.append({"id": str(row.id), "ordinal": row.ordinal, "page_number": row.page_number, "content": row.content, "embedding": vector})
+                graph_chunks.append({
+                    "id": str(row.id), "ordinal": row.ordinal,
+                    "page_number": row.page_number, "content": row.content,
+                    "embedding": vector,
+                })
             db.commit()
-        ensure_graph_schema()
-        upsert_document_chunks({"id": document_id, "filename": filename, "checksum": checksum}, graph_chunks)
+
+        # Remove the old graph document and its old chunks before writing a fresh version.
+        from app.services.graph import delete_document_graph
+        delete_document_graph(document_id)
+        upsert_document_chunks(
+            {"id": document_id, "filename": filename, "checksum": checksum},
+            graph_chunks,
+        )
         for chunk in graph_chunks:
             extraction = extract_entities_and_relations(chunk["content"])
             upsert_extracted_knowledge(document_id, chunk["id"], extraction)
+
         with SessionLocal() as db:
             document = db.get(Document, document_id)
             job = db.query(IngestionJob).filter(IngestionJob.document_id == document_id).order_by(IngestionJob.created_at.desc()).first()
