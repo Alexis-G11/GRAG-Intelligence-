@@ -94,7 +94,11 @@ async def upload_document(
     content = await file.read(MAX_FILE_SIZE + 1)
     try:
         document = _save_one(db, file, content, collection_id, user)
-        ingest_document.delay(str(document.id))
+        try:
+            ingest_document.delay(str(document.id))
+        except Exception:
+            document.status = "queued"
+            db.commit()
         return document
     except HTTPException:
         raise
@@ -120,7 +124,11 @@ async def bulk_upload(
         content = await file.read(MAX_FILE_SIZE + 1)
         try:
             document = _save_one(db, file, content, collection_id, user)
-            ingest_document.delay(str(document.id))
+            try:
+                ingest_document.delay(str(document.id))
+            except Exception:
+                document.status = "queued"
+                db.commit()
             results.append(BulkUploadItem(filename=file.filename or "document", document=document))
         except HTTPException as exc:
             results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
