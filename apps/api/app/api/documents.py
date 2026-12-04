@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.models import User
 from app.services.documents import create_document, delete_document_record, get_document, list_documents
+from app.services.graph import delete_document_graph
 from app.services.storage import delete_object, store_upload
 from app.workers.ingestion import ingest_document
 
@@ -139,7 +140,12 @@ def remove_document(
     document = get_document(db, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
-    key = delete_document_record(db, document)
+    key = document.storage_key
+    try:
+        delete_document_graph(str(document.id))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not safely remove the document from the knowledge graph") from exc
+    delete_document_record(db, document)
     try:
         delete_object(key)
     except Exception:
