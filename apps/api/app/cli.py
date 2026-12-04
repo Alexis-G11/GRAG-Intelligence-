@@ -9,7 +9,7 @@ from app.models import User
 
 
 def create_admin(email: str, full_name: str) -> None:
-    password = getpass.getpass("New administrator password (min 12 characters): ")
+    password = getpass.getpass("New administrator password (12+ characters, upper/lowercase, number, symbol): ")
     confirm = getpass.getpass("Confirm password: ")
     strong_enough = (
         len(password) >= 12
