@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.add_column("users", sa.Column("email_verified", sa.Boolean(), nullable=False, server_default=sa.true()))
     op.create_table(
         "email_verifications",
         sa.Column("id", postgresql.UUID(as_uuid=True), primary_key=True),
@@ -30,3 +31,4 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_email_verifications_user_id", table_name="email_verifications")
     op.drop_table("email_verifications")
+    op.drop_column("users", "email_verified")
