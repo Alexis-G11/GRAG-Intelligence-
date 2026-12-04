@@ -38,6 +38,7 @@ def register(payload: RegisterRequest, db: DbSession):
         password_hash=hash_password(payload.password),
         role="viewer",
         is_active=False,
+        email_verified=False,
     )
     db.add(user)
     db.flush()
@@ -85,7 +86,7 @@ def verify_email(token: str, db: DbSession):
     if user is None:
         raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
 
-    user.is_active = True
+    user.email_verified = True
     verification.used_at = now
     db.commit()
     return {"message": "Email verified. You can now sign in."}
@@ -110,8 +111,12 @@ def issue_session(db: Session, user: User) -> TokenResponse:
 @router.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: DbSession):
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
-    if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+    if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
+    if not user.email_verified:
+        raise HTTPException(status_code=403, detail="Please verify your email address before signing in.")
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Your account is awaiting administrator approval.")
     return issue_session(db, user)
 
 
