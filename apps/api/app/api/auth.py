@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
@@ -9,11 +11,82 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.core.config import settings
 from app.core.security import create_access_token, create_refresh_token, hash_password, hash_refresh_token, verify_password
-from app.models import AuthSession, User
-from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest, TokenResponse, UserCreate, UserOut
+from app.models import AuthSession, EmailVerification, User
+from app.services.email import email_delivery_configured, send_verification_email
+from app.schemas.auth import LoginRequest, LogoutRequest, RefreshRequest, RegisterRequest, RegisterResponse, TokenResponse, UserCreate, UserOut
 
 router = APIRouter(tags=["authentication"])
 ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
+
+
+@router.post("/auth/register", response_model=RegisterResponse, status_code=202)
+def register(payload: RegisterRequest, db: DbSession):
+    if not email_delivery_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Account registration is temporarily unavailable because email delivery is not configured.",
+        )
+
+    email = str(payload.email).lower()
+    generic_message = "If this email can be registered, a verification link will be sent shortly."
+    if db.scalar(select(User).where(User.email == email)):
+        return RegisterResponse(message=generic_message)
+
+    user = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        password_hash=hash_password(payload.password),
+        role="viewer",
+        is_active=False,
+    )
+    token = secrets.token_urlsafe(32)
+    verification = EmailVerification(
+        user_id=user.id,
+        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+    )
+    db.add(user)
+    db.add(verification)
+    db.commit()
+
+    try:
+        send_verification_email(user.email, user.full_name, token)
+    except Exception as exc:
+        db.delete(verification)
+        db.delete(user)
+        db.commit()
+        raise HTTPException(
+            status_code=503,
+            detail="We could not send the verification email. Please try again later.",
+        ) from exc
+
+    return RegisterResponse(message=generic_message)
+
+
+@router.post("/auth/verify-email")
+def verify_email(token: str, db: DbSession):
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    verification = db.scalar(
+        select(EmailVerification)
+        .where(EmailVerification.token_hash == token_hash)
+        .with_for_update()
+    )
+    now = datetime.now(timezone.utc)
+    if (
+        verification is None
+        or verification.used_at is not None
+        or verification.expires_at <= now
+    ):
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
+
+    user = db.get(User, verification.user_id)
+    if user is None:
+        raise HTTPException(status_code=400, detail="This verification link is invalid or has expired.")
+
+    user.is_active = True
+    verification.used_at = now
+    db.commit()
+    return {"message": "Email verified. You can now sign in."}
 
 
 def issue_session(db: Session, user: User) -> TokenResponse:
