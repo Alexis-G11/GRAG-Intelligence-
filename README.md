@@ -1,37 +1,52 @@
 # GRAG Intelligence
 
-A self-hosted document intelligence workbench powered by GraphRAG. The first release is for one organisation's private deployment, not a SaaS subscription platform.
-
-## Product principles
-- Private, organisation-controlled deployment.
-- Individual and bulk document ingestion.
-- Traditional keyword/semantic search and conversational multi-hop question answering.
-- Answers grounded in source passages with citations and page/section provenance.
-- Knowledge graph exploration for extracted entities and relationships.
-- Administrator-managed users and permissions.
-- No billing, subscriptions, or SaaS customer provisioning.
+A private document-intelligence platform powered by graph-enhanced retrieval. It is intended for a single organisation's controlled deployment, not a multi-tenant SaaS subscription product.
 
 ## Architecture
-- Web: React + TypeScript + Vite.
-- API: FastAPI + Pydantic.
-- Application database: PostgreSQL (SQLAlchemy + Alembic).
-- Graph and vector retrieval: Neo4j.
-- Object storage: S3-compatible storage (MinIO locally).
-- Background jobs: Redis + Celery.
-- AI integrations: configurable provider adapters. No provider key is committed.
 
-Supabase or MongoDB are not required by default. PostgreSQL is the system of record; Neo4j stores graph relationships and vector indexes. Add another database only for a clearly defined need.
+- **Web:** React + TypeScript + Vite, deployed to Vercel.
+- **API:** FastAPI, deployed to Render.
+- **Background processing:** Celery worker on Render, with Redis as the broker.
+- **Relational database:** PostgreSQL. Use local PostgreSQL for development or Supabase PostgreSQL for hosted deployment. SQLAlchemy and Alembic manage the schema.
+- **Knowledge graph and vector index:** Neo4j, preferably a managed Neo4j Aura database in production.
+- **Document storage:** private Supabase Storage bucket, accessed only by the backend using the Supabase service-role key.
+- **AI:** configurable LLM and embedding provider.
+
+Supabase Storage is used for original uploads and extracted text artifacts. Supabase PostgreSQL stores application records. These are separate Supabase services and require their respective connection settings.
 
 ## Local development
-1. Copy `.env.example` to `.env` and replace development secrets.
-2. Start infrastructure: `docker compose up -d`.
-3. API: `cd apps/api && python -m venv .venv && source .venv/bin/activate && pip install -e ".[dev]" && uvicorn app.main:app --reload`.
-4. Web app: `cd apps/web && npm install && npm run dev`.
 
-API docs: `http://localhost:8000/docs`; web app: `http://localhost:5173`.
+1. Copy `.env.example` to `.env`.
+2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for the private document bucket.
+3. Start local PostgreSQL, Neo4j and Redis with `docker compose up --build`.
+4. The API runs Alembic migrations before starting.
+5. Start the web app from `apps/web` with `npm install && npm run dev`.
 
-## Implementation status
-The foundation is being delivered in stages. Health endpoints and the application shell are not completed ingestion, authentication, graph extraction, hybrid retrieval, or grounded answering. Those features require working persistence, tests, and provider configuration.
+The API uses local PostgreSQL in Docker by default. For local testing against Supabase PostgreSQL instead, set `DATABASE_URL` to your Supabase PostgreSQL connection string and do not use the local PostgreSQL service as the API database.
+
+## Hosted deployment
+
+### Supabase
+- Create a Supabase project.
+- Copy the PostgreSQL connection string and set it as `DATABASE_URL` on both Render services.
+- Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` on both Render services.
+- Create a private Storage bucket named `grag-documents`, or allow the API startup routine to create it using the service-role key.
+- Never expose the service-role key to the browser or a `VITE_` variable.
+
+### Render
+Create an API web service and a separate Celery worker from `apps/api`. Both require the same database, Neo4j, Redis, Supabase Storage, JWT and AI environment variables. Run `alembic upgrade head` as the API's pre-deploy or startup migration step. Start the API with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Start the worker with the repository's Celery application command.
+
+### Vercel
+Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set the frontend API base URL to the deployed Render API URL and configure the production frontend origin in the API's `WEB_ORIGIN`.
+
+## Environment variables
+
+See `.env.example`. Production secrets must be set in the hosting providers' secret/environment-variable dashboards, not committed to Git.
+
+## Release checks
+
+Before using real company documents, verify database migrations, login and role permissions, private object upload/download/delete, OCR and document extraction, background job retries, graph indexing, vector and keyword retrieval, answer citations, tenant/data access boundaries, backups, and production CORS. A successful frontend build alone does not establish production readiness.
 
 ## Security
-Never commit `.env`, credentials, real documents, or production data. Configure authentication, access controls, backups, encryption, retention, and audit logging before using real organisational documents.
+
+Never commit `.env`, credentials, real documents, or production data. Keep Supabase service-role credentials exclusively on the backend. Use strong unique production secrets, TLS, backups, monitoring, and an access-control review before launch.
