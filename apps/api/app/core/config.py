@@ -23,6 +23,12 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 20
     refresh_token_days: int = 14
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_use_tls: bool = True
     llm_provider: str = "openai-compatible"
     llm_api_key: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
