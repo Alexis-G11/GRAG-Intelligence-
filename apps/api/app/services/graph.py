@@ -7,11 +7,18 @@ def get_driver():
 
 
 def ensure_graph_schema() -> None:
+    dimensions = int(settings.embedding_dimensions)
+    if dimensions < 1 or dimensions > 65535:
+        raise ValueError("Embedding dimensions must be between 1 and 65535")
     with get_driver() as driver:
         driver.execute_query("CREATE CONSTRAINT document_id IF NOT EXISTS FOR (d:Document) REQUIRE d.id IS UNIQUE")
         driver.execute_query("CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE")
         driver.execute_query("CREATE CONSTRAINT entity_key IF NOT EXISTS FOR (e:Entity) REQUIRE e.key IS UNIQUE")
-        driver.execute_query("CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON (c.embedding) OPTIONS {indexConfig: {`vector.dimensions`: $dimensions, `vector.similarity_function`: 'cosine'}}", dimensions=settings.embedding_dimensions)
+        # Neo4j index options require a literal dimension value, not a Cypher parameter.
+        driver.execute_query(
+            "CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON (c.embedding) "
+            "OPTIONS {indexConfig: {`vector.dimensions`: " + str(dimensions) + ", `vector.similarity_function`: 'cosine'}}"
+        )
 
 
 def upsert_document_chunks(document: dict, chunks: list[dict]) -> None:
@@ -50,6 +57,17 @@ def delete_document_graph(document_id: str) -> None:
         driver.execute_query("MATCH (d:Document {id:$id}) DETACH DELETE d", id=document_id)
 
 
+def graph_overview(limit: int = 250) -> dict:
+    with get_driver() as driver:
+        nodes, _, _ = driver.execute_query(
+            "MATCH (n) WHERE n:Entity OR n:Document RETURN elementId(n) AS id, labels(n) AS labels, "
+            "coalesce(n.name,n.filename) AS label, coalesce(n.type,'Document') AS type LIMIT $limit", limit=limit)
+        edges, _, _ = driver.execute_query(
+            "MATCH (a)-[r]->(b) WHERE a:Entity OR a:Document RETURN elementId(a) AS source, "
+            "elementId(b) AS target, type(r) AS label LIMIT $limit", limit=limit)
+        return {"nodes": [n.data() for n in nodes], "edges": [e.data() for e in edges]}
+
+
 def search_graph_chunks(query_vector: list[float], limit: int = 8) -> list[dict]:
     with get_driver() as driver:
         records, _, _ = driver.execute_query(
@@ -60,14 +78,3 @@ def search_graph_chunks(query_vector: list[float], limit: int = 8) -> list[dict]
             limit=limit, embedding=query_vector,
         )
         return [record.data() for record in records]
-
-
-def graph_overview(limit: int = 250) -> dict:
-    with get_driver() as driver:
-        nodes, _, _ = driver.execute_query(
-            "MATCH (n) WHERE n:Entity OR n:Document RETURN elementId(n) AS id, labels(n) AS labels, "
-            "coalesce(n.name,n.filename) AS label, coalesce(n.type,'Document') AS type LIMIT $limit", limit=limit)
-        edges, _, _ = driver.execute_query(
-            "MATCH (a)-[r]->(b) WHERE a:Entity OR a:Document RETURN elementId(a) AS source, "
-            "elementId(b) AS target, type(r) AS label LIMIT $limit", limit=limit)
-        return {"nodes": [n.data() for n in nodes], "edges": [e.data() for e in edges]}
