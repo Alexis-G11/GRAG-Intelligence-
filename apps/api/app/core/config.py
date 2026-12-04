@@ -1,4 +1,5 @@
 from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -14,11 +15,9 @@ class Settings(BaseSettings):
     neo4j_username: str = "neo4j"
     neo4j_password: str = "password"
     redis_url: str = "redis://localhost:6379/0"
-    s3_endpoint_url: str = "http://localhost:9000"
-    s3_bucket: str = "grag-documents"
-    s3_access_key: str = "minio"
-    s3_secret_key: str = "change-me"
-    s3_region: str = "us-east-1"
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "grag-documents"
     max_upload_bytes: int = 30 * 1024 * 1024
     jwt_secret: str = "replace-this-development-secret-before-deployment"
     jwt_algorithm: str = "HS256"
