@@ -4,14 +4,14 @@ from uuid import uuid4
 
 import boto3
 from botocore.client import Config
+from botocore.exceptions import ClientError
 
 from app.core.config import settings
 
 
 def _client():
     return boto3.client(
-        "s3",
-        endpoint_url=settings.s3_endpoint_url,
+        "s3", endpoint_url=settings.s3_endpoint_url,
         aws_access_key_id=settings.s3_access_key,
         aws_secret_access_key=settings.s3_secret_key,
         region_name=settings.s3_region,
@@ -23,7 +23,10 @@ def ensure_bucket() -> None:
     client = _client()
     try:
         client.head_bucket(Bucket=settings.s3_bucket)
-    except Exception:
+    except ClientError as exc:
+        code = str(exc.response.get("Error", {}).get("Code", ""))
+        if code not in {"404", "NoSuchBucket", "NotFound"}:
+            raise
         client.create_bucket(Bucket=settings.s3_bucket)
 
 
