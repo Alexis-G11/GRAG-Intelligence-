@@ -11,10 +11,12 @@ from app.api.graph import router as graph_router
 from app.api.health import router as health_router
 from app.api.ingestion import router as ingestion_router
 from app.core.config import settings
+from app.services.storage import ensure_bucket
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    # Do not make API startup depend on optional infrastructure availability.
+    # Verify object storage at startup so uploads never silently target a missing bucket.
+    ensure_bucket()
     yield
 
 app = FastAPI(
