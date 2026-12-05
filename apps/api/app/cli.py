@@ -9,10 +9,20 @@ from app.models import User
 
 
 def create_admin(email: str, full_name: str) -> None:
-    password = getpass.getpass("New administrator password (min 12 characters): ")
+    password = getpass.getpass("New administrator password (12+ characters, upper/lowercase, number, symbol): ")
     confirm = getpass.getpass("Confirm password: ")
-    if len(password) < 12 or password != confirm:
-        raise SystemExit("Passwords must match and contain at least 12 characters.")
+    strong_enough = (
+        len(password) >= 12
+        and any(char.isupper() for char in password)
+        and any(char.islower() for char in password)
+        and any(char.isdigit() for char in password)
+        and any(not char.isalnum() and not char.isspace() for char in password)
+    )
+    if not strong_enough or password != confirm:
+        raise SystemExit(
+            "Passwords must match, contain at least 12 characters, and include uppercase, "
+            "lowercase, a number, and a special character."
+        )
     with SessionLocal() as db:
         existing = db.scalar(select(User).where(User.role == "administrator"))
         if existing:

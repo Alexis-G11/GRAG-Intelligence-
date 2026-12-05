@@ -4,7 +4,7 @@ import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, L
 
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
 type Role = "administrator" | "manager" | "analyst" | "viewer";
-type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
+type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
 type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings";
 type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
@@ -36,9 +36,23 @@ export default function App() {
   const [api, setApi] = useState("checking");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [authNotice, setAuthNotice] = useState("");
 
   useEffect(() => {
     fetch(API + "/api/v1/health").then((r) => { if (!r.ok) throw new Error(); setApi("online"); }).catch(() => setApi("offline"));
+  }, []);
+
+  useEffect(() => {
+    const verificationToken = new URLSearchParams(window.location.search).get("verify");
+    if (!verificationToken) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    fetch(API + "/api/v1/auth/verify-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: verificationToken }) })
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.detail ?? "Email verification failed.");
+        setAuthNotice(data.message ?? "Email verified. You can now sign in.");
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Email verification failed."));
   }, []);
 
   useEffect(() => {
@@ -69,6 +83,7 @@ export default function App() {
   }
   async function login(email: string, password: string) {
     setError("");
+    setAuthNotice("");
     try {
       const response = await fetch(API + "/api/v1/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
       const data = await response.json();
@@ -77,7 +92,20 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
   }
 
-  if (!session) return <Login api={api} error={error} onLogin={login} />;
+  async function register(fullName: string, email: string, password: string) {
+    setError("");
+    setAuthNotice("");
+    const response = await fetch(API + "/api/v1/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ full_name: fullName, email, password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail ?? "Account registration failed.");
+    setAuthNotice(data.message ?? "If this email can be registered, a verification link will be sent shortly.");
+  }
+
+  if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} />;
   const canManage = session.user.role === "administrator" || session.user.role === "manager";
   const canUpload = canManage || session.user.role === "analyst";
   return (
@@ -114,9 +142,113 @@ export default function App() {
   );
 }
 
-function Login({ api, error, onLogin }: { api: string; error: string; onLogin: (email: string, password: string) => void }) {
-  const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
-  return <div className="login-screen"><form className="login-card" onSubmit={(e) => { e.preventDefault(); onLogin(email, password); }}><div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div><h1>Welcome back.</h1><p>Sign in to your organisation's knowledge workspace.</p>{error && <div className="alert error">{error}</div>}<label>Email address<input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)}/></label><label>Password<input type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)}/></label><button className="primary" type="submit">Sign in</button><small className="muted">API connection: {api}. The administrator account is created from the server CLI.</small></form></div>;
+function Login({
+  api, error, notice, onLogin, onRegister,
+}: {
+  api: string;
+  error: string;
+  notice: string;
+  onLogin: (email: string, password: string) => void;
+  onRegister: (fullName: string, email: string, password: string) => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"login" | "register">("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [localError, setLocalError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const passwordRules = [
+    { label: "At least 12 characters", valid: password.length >= 12 },
+    { label: "One uppercase letter (A-Z)", valid: /[A-Z]/.test(password) },
+    { label: "One lowercase letter (a-z)", valid: /[a-z]/.test(password) },
+    { label: "One number (0-9)", valid: /[0-9]/.test(password) },
+    { label: "One special character (!@#$%)", valid: /[^A-Za-z0-9\s]/.test(password) },
+  ];
+  const passwordIsValid = passwordRules.every((rule) => rule.valid);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setLocalError("");
+    if (mode === "login") {
+      onLogin(email, password);
+      return;
+    }
+    if (!passwordIsValid) {
+      setLocalError("Please meet all password requirements.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setLocalError("Your passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await onRegister(fullName, email, password);
+      setMode("login");
+      setPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : "Account registration failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="login-screen">
+      <form className="login-card" onSubmit={submit}>
+        <div className="brand-icon"><Boxes size={24}/></div>
+        <div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div>
+        <h1>{mode === "login" ? "Welcome back." : "Create your account."}</h1>
+        <p>{mode === "login" ? "Sign in to your organisation's knowledge workspace." : "Create an account to access your organisation's knowledge workspace."}</p>
+        {notice && <div className="alert success">{notice}</div>}
+        {(error || localError) && <div className="alert error">{localError || error}</div>}
+        {mode === "register" && (
+          <label>Full name
+            <input type="text" required minLength={2} maxLength={160} autoComplete="name" value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Your full name"/>
+          </label>
+        )}
+        <label>Email address
+          <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com"/>
+        </label>
+        <label>Password
+          <input type="password" required autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={mode === "register" ? 12 : 1} maxLength={128} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={mode === "login" ? "Enter your password" : "Create a strong password"}/>
+        </label>
+        {mode === "register" && (
+          <>
+            <div className="password-rules">
+              <b>Password requirements</b>
+              {passwordRules.map((rule) => (
+                <div className={rule.valid ? "rule met" : "rule"} key={rule.label}>
+                  <span>{rule.valid ? "✓" : "○"}</span>{rule.label}
+                </div>
+              ))}
+            </div>
+            <label>Confirm password
+              <input type="password" required autoComplete="new-password" minLength={12} maxLength={128} value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Enter your password again"/>
+            </label>
+          </>
+        )}
+        <button className="primary" type="submit" disabled={busy || (mode === "register" && (!passwordIsValid || password !== confirmPassword || fullName.trim().length < 2))}>
+          {busy ? "Creating account…" : mode === "login" ? "Sign in" : "Create account"}
+        </button>
+        {mode === "login" ? (
+          <div className="auth-switch">
+            <span>Don't have an account?</span>
+            <button type="button" className="secondary" onClick={() => { setMode("register"); setLocalError(""); }}>Create Account</button>
+          </div>
+        ) : (
+          <div className="auth-switch">
+            <span>Already have an account?</span>
+            <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); }}>Back to Sign In</button>
+          </div>
+        )}
+        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email and receive administrator approval before signing in.</small>}
+      </form>
+    </div>
+  );
 }
 
 function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
@@ -161,7 +293,7 @@ function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
  useEffect(()=>{load();},[token]);
  async function create(e:FormEvent){e.preventDefault();try{await request("/users",token,{method:"POST",body:JSON.stringify({email,full_name:name,password,role})});setEmail("");setName("");setPassword("");await load();}catch(e){onError((e as Error).message);}}
  async function update(id:string,patch:string){try{await request("/users/"+id+"/"+patch,token,{method:"PATCH"});await load();}catch(e){onError((e as Error).message);}}
- return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ characters)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.is_active?"Active":"Inactive"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
+ return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ with uppercase, lowercase, number and symbol)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.email_verified ? "Email verified" : "Email not verified"} · {user.is_active ? "Active" : "Awaiting approval"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
 }
 
 function Jobs({token,onError}:{token:string;onError:(v:string)=>void}){const [jobs,setJobs]=useState<any[]>([]);useEffect(()=>{request("/ingestion/jobs",token).then(setJobs).catch(e=>onError(e.message));},[token]);return <><div className="eyebrow">PROCESSING</div><h1>Activity</h1><p className="intro">Monitor document ingestion jobs and processing failures.</p><div className="panel">{jobs.length===0?<p className="muted">No ingestion activity yet.</p>:jobs.map(job=><div className="job-row" key={job.id}><div><b>{job.stage}</b><small>{job.document_id} · {new Date(job.created_at).toLocaleString()}</small>{job.error_message&&<p className="error-text">{job.error_message}</p>}</div><span className={"pill "+job.stage}>{job.attempts} attempts</span></div>)}</div></>;}

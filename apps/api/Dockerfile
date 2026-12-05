@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr l
 WORKDIR /app
 COPY pyproject.toml ./
 COPY app ./app
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir --default-timeout=100 --retries=10 .
 COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
 EXPOSE 8000
