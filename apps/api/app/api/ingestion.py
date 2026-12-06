@@ -36,7 +36,7 @@ def retry_ingestion(
     db.add(job)
     db.commit()
     try:
-        task = ingest_document.delay(str(document.id))
+        task = ingest_document.delay(str(document.id), str(context.id))
         return {"document_id": str(document.id), "task_id": task.id, "status": "queued"}
     except Exception as exc:
         job.stage = "queued"
