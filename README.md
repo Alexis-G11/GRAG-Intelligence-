@@ -17,7 +17,7 @@ Supabase Storage is used for original uploads and extracted text artifacts. Supa
 ## Local development
 
 1. Copy `.env.example` to `.env`.
-2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for the private document bucket.
+2. Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` for Auth and the private document bucket.
 3. Start local PostgreSQL, Neo4j and Redis with `docker compose up -d postgres neo4j redis`.
 4. Apply migrations explicitly after confirming a database backup exists: `docker compose run --rm api alembic upgrade head`.
 5. Start the API and worker with `docker compose up -d --build`.
