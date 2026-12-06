@@ -2,7 +2,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, set_current_organisation
 from app.models import Document, DocumentChunk
 from app.services.graph import search_graph_chunks
 from app.services.llm import create_embeddings
@@ -16,6 +16,7 @@ def hybrid_retrieve(
     vector = create_embeddings([query])[0]
     graph_hits = search_graph_chunks(organisation_id, vector, limit)
     with SessionLocal() as db:
+        set_current_organisation(db, organisation_id)
         lexical_rows = db.scalars(
             select(DocumentChunk)
             .join(Document, Document.id == DocumentChunk.document_id)
