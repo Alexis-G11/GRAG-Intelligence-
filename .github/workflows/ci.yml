@@ -14,6 +14,8 @@ jobs:
           python-version: '3.12'
       - run: pip install -e '.[dev]'
         working-directory: apps/api
+      - run: python -m alembic heads
+        working-directory: apps/api
       - run: pytest
         working-directory: apps/api
   web:
@@ -23,7 +25,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci
         working-directory: apps/web
       - run: npm run build
         working-directory: apps/web
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API and worker image
+        run: docker build -t grag-intelligence-api:ci ./apps/api
