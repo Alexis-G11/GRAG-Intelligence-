@@ -10,6 +10,7 @@ from app.api.documents import router as documents_router
 from app.api.graph import router as graph_router
 from app.api.health import router as health_router
 from app.api.ingestion import router as ingestion_router
+from app.api.organisations import router as organisations_router
 from app.core.config import settings
 from app.services.bootstrap import ensure_bootstrap_admin
 from app.services.storage import ensure_bucket
@@ -48,6 +49,7 @@ for router in (
     collections_router,
     documents_router,
     ingestion_router,
+    organisations_router,
     assistant_router,
     graph_router,
 ):
