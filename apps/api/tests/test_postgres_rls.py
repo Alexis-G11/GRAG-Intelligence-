@@ -15,7 +15,7 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
         engine.dispose()
         pytest.skip("PostgreSQL is not available for the row-level security integration test")
 
-    required = {"organisations", "collections", "documents", "document_chunks"}
+    required = {"organisations", "collections", "documents", "document_chunks", "audit_events"}
     if not required.issubset(tables):
         engine.dispose()
         pytest.skip("Organisation migration has not been applied")
@@ -23,7 +23,7 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
     org_a, org_b = uuid4(), uuid4()
     collection_a, collection_b = uuid4(), uuid4()
     document_a, document_b = uuid4(), uuid4()
-    chunk_a, chunk_b = uuid4(), uuid4()
+    chunk_a, chunk_b = uuid4(), uuid4()\n    event_a, event_b = uuid4(), uuid4()
 
     try:
         with engine.begin() as connection:
@@ -75,6 +75,14 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
                 ),
                 {"id": chunk_a, "document": document_a},
             )
+            connection.execute(
+                text(
+                    "INSERT INTO audit_events "
+                    "(id, organisation_id, action, target_type, details) "
+                    "VALUES (:id, :org, 'tenant-a.action', 'test', '{}'::jsonb)"
+                ),
+                {"id": event_a, "org": org_a},
+            )
 
             connection.execute(
                 text("SELECT set_config('app.current_organisation_id', :org, true)"),
@@ -110,6 +118,14 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
                 ),
                 {"id": chunk_b, "document": document_b},
             )
+            connection.execute(
+                text(
+                    "INSERT INTO audit_events "
+                    "(id, organisation_id, action, target_type, details) "
+                    "VALUES (:id, :org, 'tenant-b.action', 'test', '{}'::jsonb)"
+                ),
+                {"id": event_b, "org": org_b},
+            )
 
             connection.execute(
                 text("SELECT set_config('app.current_organisation_id', :org, true)"),
@@ -122,7 +138,12 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
                 text("SELECT content FROM document_chunks ORDER BY content")
             ).scalars().all()
 
+            visible_events = connection.execute(
+                text("SELECT action FROM audit_events ORDER BY action")
+            ).scalars().all()
+
             assert visible_documents == ["tenant-a.txt"]
             assert visible_chunks == ["Tenant A private passage"]
+            assert visible_events == ["tenant-a.action"]
     finally:
         engine.dispose()
