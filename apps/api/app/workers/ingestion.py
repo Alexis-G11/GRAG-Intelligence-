@@ -29,7 +29,11 @@ def ingest_document(self, document_id: str) -> dict:
             .first()
         )
         if job is None:
-            job = IngestionJob(document_id=document.id, stage="queued")
+            job = IngestionJob(
+                organisation_id=document.organisation_id,
+                document_id=document.id,
+                stage="queued",
+            )
             db.add(job)
             db.flush()
         job.stage = "extracting"
@@ -40,6 +44,7 @@ def ingest_document(self, document_id: str) -> dict:
         db.commit()
         filename, content_type = document.filename, document.content_type
         storage_key, checksum = document.storage_key, document.checksum_sha256
+        organisation_id = document.organisation_id
 
     try:
         raw = get_object_bytes(storage_key)
@@ -50,7 +55,7 @@ def ingest_document(self, document_id: str) -> dict:
                 "No readable text was found. If this is a scanned PDF, check OCR support and Tesseract installation."
             )
         extracted = "\n\n".join(page["content"] for page in pages if page["content"])
-        text_key = f"extracted/{document_id}.txt"
+        text_key = f"organisations/{organisation_id}/extracted/{document_id}.txt"
         put_text_object(text_key, extracted)
 
         vectors = []
