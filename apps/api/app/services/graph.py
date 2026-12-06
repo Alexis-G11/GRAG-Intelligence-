@@ -100,8 +100,19 @@ def upsert_extracted_knowledge(
 def delete_document_graph(organisation_id: UUID, document_id: str) -> None:
     with get_driver() as driver:
         driver.execute_query(
-            "MATCH (d:Document {id:$id, organisation_id:$organisation_id}) DETACH DELETE d",
+            "MATCH (d:Document {id:$id, organisation_id:$organisation_id}) "
+            "OPTIONAL MATCH (d)-[:HAS_CHUNK]->(c:Chunk) "
+            "WITH d, collect(c) AS chunks "
+            "FOREACH (chunk IN chunks | DETACH DELETE chunk) "
+            "DETACH DELETE d",
             id=document_id,
+            organisation_id=str(organisation_id),
+        )
+        driver.execute_query(
+            "MATCH (e:Entity {organisation_id:$organisation_id}) "
+            "WHERE NOT (e)<-[:MENTIONS]-(:Chunk) "
+            "AND NOT (e)<-[:CONTAINS_ENTITY]-(:Document) "
+            "DETACH DELETE e",
             organisation_id=str(organisation_id),
         )
 
