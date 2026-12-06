@@ -325,12 +325,29 @@ function Graph({token,onError}:{token:string;onError:(v:string)=>void}){
 }
 
 function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
- const [users,setUsers]=useState<User[]>([]);const [email,setEmail]=useState("");const [name,setName]=useState("");const [password,setPassword]=useState("");const [role,setRole]=useState<Role>("viewer");
- async function load(){try{setUsers(await request("/users",token));}catch(e){onError((e as Error).message);}}
+ const [members,setMembers]=useState<any[]>([]);
+ const [email,setEmail]=useState("");
+ const [name,setName]=useState("");
+ const [role,setRole]=useState<Exclude<Role,"administrator">>("viewer");
+ const [busy,setBusy]=useState(false);
+ async function load(){try{setMembers(await request("/organisations/members",token));}catch(e){onError((e as Error).message);}}
  useEffect(()=>{load();},[token]);
- async function create(e:FormEvent){e.preventDefault();try{await request("/users",token,{method:"POST",body:JSON.stringify({email,full_name:name,password,role})});setEmail("");setName("");setPassword("");await load();}catch(e){onError((e as Error).message);}}
- async function update(id:string,patch:string){try{await request("/users/"+id+"/"+patch,token,{method:"PATCH"});await load();}catch(e){onError((e as Error).message);}}
- return <><div className="eyebrow">ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Create user accounts and assign organisation-level roles.</p><form className="panel user-form" onSubmit={create}><h3>Add a user</h3><input placeholder="Full name" required value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><input type="password" minLength={12} placeholder="Temporary password (12+ with uppercase, lowercase, number and symbol)" required value={password} onChange={e=>setPassword(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Role)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary">Create user</button></form><div className="panel"><h3>Organisation users</h3>{users.map(user=><div className="user-row" key={user.id}><div><b>{user.full_name}</b><small>{user.email} · {user.email_verified ? "Email verified" : "Email not verified"} · {user.is_active ? "Active" : "Awaiting approval"}</small></div><select value={user.role} onChange={e=>request("/users/"+user.id+"/role?role="+e.target.value,token,{method:"PATCH"}).then(load).catch(err=>onError(err.message))}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>update(user.id,"active?active="+(!user.is_active))}>{user.is_active?"Deactivate":"Activate"}</button></div>)}</div></>;
+ async function invite(e:FormEvent){
+   e.preventDefault();setBusy(true);
+   try{
+     await request("/organisations/members/invite",token,{method:"POST",body:JSON.stringify({email,full_name:name,role})});
+     setEmail("");setName("");onError("");await load();
+   }catch(e){onError((e as Error).message);}finally{setBusy(false);}
+ }
+ async function updateRole(id:string,nextRole:Role){
+   try{await request("/organisations/members/"+id+"/role",token,{method:"PATCH",body:JSON.stringify({role:nextRole})});await load();}
+   catch(e){onError((e as Error).message);}
+ }
+ async function toggleStatus(id:string,active:boolean){
+   try{await request("/organisations/members/"+id+"/status?active="+active,token,{method:"PATCH"});await load();}
+   catch(e){onError((e as Error).message);}
+ }
+ return <><div className="eyebrow">ORGANISATION ADMINISTRATION</div><h1>Users & access</h1><p className="intro">Invite people into this organisation and manage their workspace permissions.</p><form className="panel user-form" onSubmit={invite}><h3>Invite a member</h3><input placeholder="Full name" required minLength={2} value={name} onChange={e=>setName(e.target.value)}/><input type="email" placeholder="Email address" required value={email} onChange={e=>setEmail(e.target.value)}/><select value={role} onChange={e=>setRole(e.target.value as Exclude<Role,"administrator">)}><option value="viewer">Viewer</option><option value="analyst">Analyst</option><option value="manager">Manager</option></select><button className="primary" disabled={busy}>{busy?"Sending invitation…":"Send invitation"}</button><small className="muted">The invitation is sent by Supabase Auth. The member becomes active after confirming their email and signing in.</small></form><div className="panel"><h3>Organisation members</h3>{members.map(member=><div className="user-row" key={member.id}><div><b>{member.full_name}</b><small>{member.email} · {member.status}</small></div><select value={member.role} onChange={e=>updateRole(member.id,e.target.value as Role)}><option value="administrator">Administrator</option><option value="manager">Manager</option><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button className="danger-link" onClick={()=>toggleStatus(member.id,member.status!=="active")}>{member.status==="active"?"Suspend":"Activate"}</button></div>)}</div></>;
 }
 
 function Jobs({token,onError}:{token:string;onError:(v:string)=>void}){const [jobs,setJobs]=useState<any[]>([]);useEffect(()=>{request("/ingestion/jobs",token).then(setJobs).catch(e=>onError(e.message));},[token]);return <><div className="eyebrow">PROCESSING</div><h1>Activity</h1><p className="intro">Monitor document ingestion jobs and processing failures.</p><div className="panel">{jobs.length===0?<p className="muted">No ingestion activity yet.</p>:jobs.map(job=><div className="job-row" key={job.id}><div><b>{job.stage}</b><small>{job.document_id} · {new Date(job.created_at).toLocaleString()}</small>{job.error_message&&<p className="error-text">{job.error_message}</p>}</div><span className={"pill "+job.stage}>{job.attempts} attempts</span></div>)}</div></>;}
