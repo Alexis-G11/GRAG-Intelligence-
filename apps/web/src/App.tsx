@@ -20,10 +20,31 @@ const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
 ];
 
 async function request(path: string, token: string, init: RequestInit = {}) {
-  const response = await fetch(API + "/api/v1" + path, {
+  const send = (accessToken: string) => fetch(API + "/api/v1" + path, {
     ...init,
-    headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + token, ...(sessionStorage.getItem("grag-organisation-id") ? { "X-Organisation-ID": sessionStorage.getItem("grag-organisation-id")! } : {}), ...init.headers },
+    headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + accessToken, ...(sessionStorage.getItem("grag-organisation-id") ? { "X-Organisation-ID": sessionStorage.getItem("grag-organisation-id")! } : {}), ...init.headers },
   });
+  let response = await send(token);
+  if (response.status === 401 && SUPABASE_URL && SUPABASE_ANON_KEY) {
+    try {
+      const saved = sessionStorage.getItem("grag-session");
+      const current = saved ? JSON.parse(saved) as Session : null;
+      if (current?.refresh_token) {
+        const refreshed = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+          body: JSON.stringify({ refresh_token: current.refresh_token }),
+        });
+        const next = await refreshed.json();
+        if (refreshed.ok) {
+          const updated = { ...current, access_token: next.access_token, refresh_token: next.refresh_token, expires_in: next.expires_in };
+          sessionStorage.setItem("grag-session", JSON.stringify(updated));
+          window.dispatchEvent(new Event("grag-session-refresh"));
+          response = await send(updated.access_token);
+        }
+      }
+    } catch { /* keep the original API response if refresh fails */ }
+  }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(body.detail ?? "Request failed (" + response.status + ")");
@@ -65,6 +86,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const refreshSession = () => {
+      const raw = sessionStorage.getItem("grag-session");
+      setSession(raw ? JSON.parse(raw) as Session : null);
+    };
+    window.addEventListener("grag-session-refresh", refreshSession);
+    return () => window.removeEventListener("grag-session-refresh", refreshSession);
+  }, []);
+
+  useEffect(() => {
     if (!session) return;
     let active = true;
     request("/auth/me", session.access_token).then((user: User) => {
@@ -103,10 +133,18 @@ export default function App() {
     setSession(next);
   }
   async function signOut() {
-    if (session) {
-      try { await fetch(API + "/api/v1/auth/logout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token: session.refresh_token }) }); } catch { /* local sign-out still proceeds */ }
+    if (session && SUPABASE_URL && SUPABASE_ANON_KEY) {
+      try {
+        await fetch(SUPABASE_URL + "/auth/v1/logout", {
+          method: "POST",
+          headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + session.access_token },
+        });
+      } catch { /* local sign-out still proceeds */ }
     }
     sessionStorage.removeItem("grag-session");
+    sessionStorage.removeItem("grag-organisation-id");
+    setOrganisations([]);
+    setOrganisationId("");
     setSession(null);
     setPage("Overview");
   }
