@@ -64,6 +64,12 @@ def ensure_bootstrap_admin() -> None:
         full_name = settings.bootstrap_admin_name.strip()
         password = settings.bootstrap_admin_password
         if not email or not full_name or not password:
+            if settings.app_env.strip().lower() == "production":
+                logger.info(
+                    "No legacy bootstrap administrator configured. "
+                    "The first verified Supabase user can create an organisation workspace."
+                )
+                return
             raise RuntimeError(
                 "No administrator exists. Configure BOOTSTRAP_ADMIN_EMAIL, "
                 "BOOTSTRAP_ADMIN_NAME, and BOOTSTRAP_ADMIN_PASSWORD before starting the API."
