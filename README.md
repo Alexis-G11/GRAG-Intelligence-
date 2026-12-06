@@ -18,7 +18,7 @@ Supabase Storage is used for original uploads and extracted text artifacts. Supa
 
 1. Copy `.env.example` to `.env`.
 2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for the private document bucket.
-3. Start local PostgreSQL, Neo4j and Redis with `docker compose up --build`.
+3. Start local PostgreSQL, Neo4j and Redis with `docker compose up -d postgres neo4j redis`.
 4. Apply migrations explicitly after confirming a database backup exists: `docker compose run --rm api alembic upgrade head`.
 5. Start the API and worker with `docker compose up -d --build`.
 6. Start the web app from `apps/web` with `npm install && npm run dev`.
@@ -46,11 +46,10 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 
 - The sign-in screen includes a **Create Account** action directly below the sign-in button.
 - New users register with their full name, email address, password, and password confirmation.
-- Passwords must be at least 12 characters and include uppercase, lowercase, a number, and a special character. Passwords are hashed with Argon2; plaintext passwords are never stored.
-- New accounts receive a one-time email verification link that expires after 24 hours.
+- Supabase Auth handles password storage, password verification and email confirmation. The application never stores a user's Supabase password.
 - Supabase Auth is the primary identity provider for SaaS sign-in, signup, email verification and password handling. The API provisions a local profile only after validating the bearer token with Supabase. New verified users must create or join an organisation before accessing its data. Existing custom-auth endpoints remain temporarily available for legacy installations during migration.
-- Create the first administrator with `docker compose run --rm api grag-admin create-admin --email admin@example.com --name "System Administrator"`. The CLI prompts for a strong password.
-- Configure SMTP on the API service before enabling registration: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_USE_TLS`. Set `WEB_ORIGIN` to the public frontend URL so verification links return to the correct application.
+- Configure a custom SMTP provider in Supabase Auth for production verification and invitation emails. Set the Site URL and allowed redirect URLs to the frontend origin.
+- `PLATFORM_SUPER_ADMIN_EMAIL` is the server-side allowlist for the initial platform owner. That person must sign up through Supabase Auth and verify the email address.
 - Organisation administrators can invite members through Supabase Auth and manage membership roles and status. The Platform Super Admin is configured separately through `PLATFORM_SUPER_ADMIN_EMAIL`.
 
 ## Environment variables
@@ -61,7 +60,7 @@ See `.env.example`. Production secrets must be set in the hosting providers' sec
 
 - Create and push a version tag such as `v1.0.0` to publish a source archive and matching SHA-256 checksum through GitHub Releases.
 - Verify an archive with `sha256sum -c grag-intelligence-v1.0.0.tar.gz.sha256` from the directory containing both release files.
-- For a Docker Compose deployment, copy `.env.example` to `.env`, configure every required secret and service URL, then run `bash scripts/install.sh`. The script validates Compose configuration and creates a PostgreSQL dump before starting the API, which applies pending Alembic migrations.
+- For a Docker Compose deployment, copy `.env.example` to `.env`, configure every required secret and service URL, then run `bash scripts/install.sh`. The script validates Compose configuration, creates a PostgreSQL dump, explicitly applies Alembic migrations, and only then starts the API and worker.
 - Keep release archives and database backups outside the application container and maintain an independent off-site backup.
 
 ## Release checks
