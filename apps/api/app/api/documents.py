@@ -100,16 +100,20 @@ def _save_one(
             collection_id=collection_id,
             uploaded_by=user.id,
         )
-        record_audit_event(
-            db,
-            organisation_id=organisation_id,
-            actor_user_id=user.id,
-            action="document.uploaded",
-            target_type="document",
-            target_id=str(document.id),
-            details={"filename": document.filename, "size_bytes": document.size_bytes},
-        )
-        db.commit()
+        try:
+            record_audit_event(
+                db,
+                organisation_id=organisation_id,
+                actor_user_id=user.id,
+                action="document.uploaded",
+                target_type="document",
+                target_id=str(document.id),
+                details={"filename": document.filename, "size_bytes": document.size_bytes},
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("Could not write upload audit event for document %s", document.id)
         return document
     except Exception:
         if key:
