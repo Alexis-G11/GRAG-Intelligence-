@@ -7,6 +7,22 @@ on:
 jobs:
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: grag
+          POSTGRES_PASSWORD: grag
+          POSTGRES_DB: grag
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U grag -d grag"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://grag:grag@localhost:5432/grag
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -15,6 +31,8 @@ jobs:
       - run: pip install -e '.[dev]'
         working-directory: apps/api
       - run: python -m alembic heads
+        working-directory: apps/api
+      - run: python -m alembic upgrade head
         working-directory: apps/api
       - run: pytest
         working-directory: apps/api
