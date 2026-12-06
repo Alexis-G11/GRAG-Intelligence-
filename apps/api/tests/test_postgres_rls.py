@@ -23,7 +23,8 @@ def test_postgres_rls_prevents_cross_organisation_document_and_chunk_reads():
     org_a, org_b = uuid4(), uuid4()
     collection_a, collection_b = uuid4(), uuid4()
     document_a, document_b = uuid4(), uuid4()
-    chunk_a, chunk_b = uuid4(), uuid4()\n    event_a, event_b = uuid4(), uuid4()
+    chunk_a, chunk_b = uuid4(), uuid4()
+    event_a, event_b = uuid4(), uuid4()
 
     try:
         with engine.begin() as connection:
