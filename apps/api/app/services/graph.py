@@ -27,9 +27,9 @@ def ensure_graph_schema() -> None:
         )
         driver.execute_query(
             "CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON (c.embedding) "
-            "OPTIONS {indexConfig: {\`vector.dimensions\`: "
+            "OPTIONS {indexConfig: {`vector.dimensions`: "
             + str(dimensions)
-            + ", \`vector.similarity_function\`: 'cosine'}}"
+            + ", `vector.similarity_function`: 'cosine'}}"
         )
 
 
