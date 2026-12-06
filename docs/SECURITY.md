@@ -12,6 +12,7 @@
 - Supabase document storage must be private; API startup fails if the configured bucket is public.
 - Production startup requires Supabase Auth, private storage credentials, a platform administrator email, a strong JWT secret for migration tooling, and an HTTPS frontend origin.
 - API and worker containers run as an unprivileged Linux user.
+- Organisation-scoped audit events record workspace creation, invitations, membership role/status changes, document uploads/deletions, reindex actions and platform workspace suspension/reactivation. Audit records have their own PostgreSQL RLS policy.
 - Versioned source releases include SHA-256 checksums. The Docker installation script takes a PostgreSQL backup before starting migration-capable containers.
 
 ## Required production controls and remaining limitations
@@ -21,7 +22,7 @@
 - **Browser token storage:** access and refresh tokens currently live in browser session storage. A hardened production deployment should move refresh tokens to Secure, HttpOnly, SameSite cookies with CSRF protection.
 - **MFA:** enforce MFA for Platform Super Admin accounts and consider requiring it for organisation administrators.
 - **Abuse protection:** add rate limiting for signup, login, invitations, password recovery and uploads, plus bot protection where appropriate.
-- **Audit trail:** persist security-relevant events such as invitations, role changes, membership suspension, document deletion, platform suspension and administrator actions.
+- **Audit trail coverage:** the initial audit trail is in place, but sign-in failures, password recovery, exports, storage access, API key changes and all administrative read actions are not yet captured.
 - **Account recovery:** configure and test password reset, account recovery, email-change verification and invitation expiry/revocation.
 - **Upload safety:** add malware scanning, file signature validation, content-disarm policies and quotas before accepting confidential customer data at scale.
 - **Operational resilience:** back up and test restores for PostgreSQL, Neo4j and Supabase Storage. Add centralized logs, alerting, error tracking, retention policies, secrets rotation and dependency/container scanning.
