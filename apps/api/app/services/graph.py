@@ -1,9 +1,12 @@
 from neo4j import GraphDatabase
+
 from app.core.config import settings
 
 
 def get_driver():
-    return GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_username, settings.neo4j_password))
+    return GraphDatabase.driver(
+        settings.neo4j_uri, auth=(settings.neo4j_username, settings.neo4j_password)
+    )
 
 
 def ensure_graph_schema() -> None:
@@ -11,13 +14,21 @@ def ensure_graph_schema() -> None:
     if dimensions < 1 or dimensions > 65535:
         raise ValueError("Embedding dimensions must be between 1 and 65535")
     with get_driver() as driver:
-        driver.execute_query("CREATE CONSTRAINT document_id IF NOT EXISTS FOR (d:Document) REQUIRE d.id IS UNIQUE")
-        driver.execute_query("CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE")
-        driver.execute_query("CREATE CONSTRAINT entity_key IF NOT EXISTS FOR (e:Entity) REQUIRE e.key IS UNIQUE")
+        driver.execute_query(
+            "CREATE CONSTRAINT document_id IF NOT EXISTS FOR (d:Document) REQUIRE d.id IS UNIQUE"
+        )
+        driver.execute_query(
+            "CREATE CONSTRAINT chunk_id IF NOT EXISTS FOR (c:Chunk) REQUIRE c.id IS UNIQUE"
+        )
+        driver.execute_query(
+            "CREATE CONSTRAINT entity_key IF NOT EXISTS FOR (e:Entity) REQUIRE e.key IS UNIQUE"
+        )
         # Neo4j index options require a literal dimension value, not a Cypher parameter.
         driver.execute_query(
             "CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON (c.embedding) "
-            "OPTIONS {indexConfig: {`vector.dimensions`: " + str(dimensions) + ", `vector.similarity_function`: 'cosine'}}"
+            "OPTIONS {indexConfig: {`vector.dimensions`: "
+            + str(dimensions)
+            + ", `vector.similarity_function`: 'cosine'}}"
         )
 
 
@@ -28,7 +39,10 @@ def upsert_document_chunks(document: dict, chunks: list[dict]) -> None:
             "WITH d UNWIND $chunks AS item MERGE (c:Chunk {id:item.id}) "
             "SET c.ordinal=item.ordinal, c.page_number=item.page_number, c.content=item.content, c.embedding=item.embedding "
             "MERGE (d)-[:HAS_CHUNK]->(c)",
-            id=document["id"], filename=document["filename"], checksum=document["checksum"], chunks=chunks,
+            id=document["id"],
+            filename=document["filename"],
+            checksum=document["checksum"],
+            chunks=chunks,
         )
 
 
@@ -39,15 +53,20 @@ def upsert_extracted_knowledge(document_id: str, chunk_id: str, extraction: dict
             "UNWIND $entities AS item MERGE (e:Entity {key:item.key}) "
             "ON CREATE SET e.name=item.name, e.type=item.type, e.description=item.description "
             "MERGE (c)-[:MENTIONS]->(e) MERGE (d)-[:CONTAINS_ENTITY]->(e)",
-            document_id=document_id, chunk_id=chunk_id, entities=extraction.get("entities", []),
+            document_id=document_id,
+            chunk_id=chunk_id,
+            entities=extraction.get("entities", []),
         )
         for relation in extraction.get("relationships", []):
             driver.execute_query(
                 "MATCH (a:Entity {key:$source_key}), (b:Entity {key:$target_key}) "
                 "MERGE (a)-[r:RELATED_TO {kind:$kind, source_document:$document_id, source_chunk:$chunk_id}]->(b) "
                 "SET r.description=$description",
-                source_key=relation["source_key"], target_key=relation["target_key"],
-                kind=relation["type"], document_id=document_id, chunk_id=chunk_id,
+                source_key=relation["source_key"],
+                target_key=relation["target_key"],
+                kind=relation["type"],
+                document_id=document_id,
+                chunk_id=chunk_id,
                 description=relation.get("description", ""),
             )
 
@@ -61,10 +80,14 @@ def graph_overview(limit: int = 250) -> dict:
     with get_driver() as driver:
         nodes, _, _ = driver.execute_query(
             "MATCH (n) WHERE n:Entity OR n:Document RETURN elementId(n) AS id, labels(n) AS labels, "
-            "coalesce(n.name,n.filename) AS label, coalesce(n.type,'Document') AS type LIMIT $limit", limit=limit)
+            "coalesce(n.name,n.filename) AS label, coalesce(n.type,'Document') AS type LIMIT $limit",
+            limit=limit,
+        )
         edges, _, _ = driver.execute_query(
             "MATCH (a)-[r]->(b) WHERE a:Entity OR a:Document RETURN elementId(a) AS source, "
-            "elementId(b) AS target, type(r) AS label LIMIT $limit", limit=limit)
+            "elementId(b) AS target, type(r) AS label LIMIT $limit",
+            limit=limit,
+        )
         return {"nodes": [n.data() for n in nodes], "edges": [e.data() for e in edges]}
 
 
@@ -76,7 +99,8 @@ def search_graph_chunks(query_vector: list[float], limit: int = 8) -> list[dict]
             "RETURN node.id AS chunk_id, node.content AS content, node.page_number AS page_number, "
             "d.id AS document_id, d.filename AS filename, score, 'vector' AS retrieval_method "
             "ORDER BY score DESC",
-            limit=limit, embedding=query_vector,
+            limit=limit,
+            embedding=query_vector,
         )
         seed_hits = [record.data() for record in records]
         seed_ids = [hit["chunk_id"] for hit in seed_hits]
@@ -90,6 +114,7 @@ def search_graph_chunks(query_vector: list[float], limit: int = 8) -> list[dict]
             "RETURN DISTINCT neighbor.id AS chunk_id, neighbor.content AS content, "
             "neighbor.page_number AS page_number, d.id AS document_id, d.filename AS filename, "
             "0.25 AS score, 'graph_expansion' AS retrieval_method LIMIT $limit",
-            seed_ids=seed_ids, limit=limit,
+            seed_ids=seed_ids,
+            limit=limit,
         )
         return seed_hits + [record.data() for record in expanded]

@@ -1,4 +1,5 @@
-from typing import Annotated, Callable
+from collections.abc import Callable
+from typing import Annotated
 from uuid import UUID
 
 import jwt
@@ -48,6 +49,9 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 def require_roles(*roles: str) -> Callable:
     def role_dependency(user: CurrentUser) -> User:
         if user.role not in roles:
-            raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
+            raise HTTPException(
+                status_code=403, detail="You do not have permission to perform this action"
+            )
         return user
+
     return role_dependency

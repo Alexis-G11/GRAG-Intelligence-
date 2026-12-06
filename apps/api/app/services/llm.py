@@ -12,7 +12,9 @@ class LLMNotConfigured(RuntimeError):
 
 def chat_json(system_prompt: str, user_prompt: str) -> dict[str, Any]:
     if not settings.llm_api_key or not settings.llm_model:
-        raise LLMNotConfigured("Configure LLM_API_KEY and LLM_MODEL to enable automatic knowledge extraction and answer generation.")
+        raise LLMNotConfigured(
+            "Configure LLM_API_KEY and LLM_MODEL to enable automatic knowledge extraction and answer generation."
+        )
     response = httpx.post(
         f"{settings.llm_base_url.rstrip('/')}/chat/completions",
         headers={"Authorization": f"Bearer {settings.llm_api_key}"},
@@ -34,7 +36,9 @@ def chat_json(system_prompt: str, user_prompt: str) -> dict[str, Any]:
 
 def create_embeddings(texts: list[str]) -> list[list[float]]:
     if not settings.llm_api_key or not settings.embedding_model:
-        raise LLMNotConfigured("Configure LLM_API_KEY and EMBEDDING_MODEL to enable vector retrieval.")
+        raise LLMNotConfigured(
+            "Configure LLM_API_KEY and EMBEDDING_MODEL to enable vector retrieval."
+        )
     response = httpx.post(
         f"{settings.llm_base_url.rstrip('/')}/embeddings",
         headers={"Authorization": f"Bearer {settings.llm_api_key}"},

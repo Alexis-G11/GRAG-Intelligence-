@@ -1,5 +1,5 @@
-from email.message import EmailMessage
 import smtplib
+from email.message import EmailMessage
 from urllib.parse import quote
 
 from app.core.config import settings

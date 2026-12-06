@@ -32,7 +32,9 @@ def retry_ingestion(
         job.stage = "queued"
         job.error_message = "Worker queue unavailable; retry this job when the worker is online."
         db.commit()
-        raise HTTPException(status_code=503, detail="Worker queue is unavailable; document remains queued.") from exc
+        raise HTTPException(
+            status_code=503, detail="Worker queue is unavailable; document remains queued."
+        ) from exc
 
 
 @router.get("/jobs")

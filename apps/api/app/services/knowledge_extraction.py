@@ -23,7 +23,14 @@ def extract_entities_and_relations(text: str) -> dict[str, Any]:
         key = canonical_entity_key(name, kind)
         lookup[name.casefold()] = key
         if not any(entity["key"] == key for entity in entities):
-            entities.append({"key": key, "name": name[:240], "type": kind, "description": str(item.get("description", ""))[:1200]})
+            entities.append(
+                {
+                    "key": key,
+                    "name": name[:240],
+                    "type": kind,
+                    "description": str(item.get("description", ""))[:1200],
+                }
+            )
     relationships = []
     for item in result.get("relationships", []):
         source = str(item.get("source", "")).strip()
@@ -32,5 +39,12 @@ def extract_entities_and_relations(text: str) -> dict[str, Any]:
         source_key = lookup.get(source.casefold())
         target_key = lookup.get(target.casefold())
         if source_key and target_key and source_key != target_key:
-            relationships.append({"source_key": source_key, "target_key": target_key, "type": re.sub(r"[^A-Z0-9_]+", "_", relation)[:80], "description": str(item.get("description", ""))[:1000]})
+            relationships.append(
+                {
+                    "source_key": source_key,
+                    "target_key": target_key,
+                    "type": re.sub(r"[^A-Z0-9_]+", "_", relation)[:80],
+                    "description": str(item.get("description", ""))[:1000],
+                }
+            )
     return {"entities": entities, "relationships": relationships}

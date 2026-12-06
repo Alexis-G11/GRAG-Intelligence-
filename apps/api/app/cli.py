@@ -9,7 +9,9 @@ from app.models import User
 
 
 def create_admin(email: str, full_name: str) -> None:
-    password = getpass.getpass("New administrator password (12+ characters, upper/lowercase, number, symbol): ")
+    password = getpass.getpass(
+        "New administrator password (12+ characters, upper/lowercase, number, symbol): "
+    )
     confirm = getpass.getpass("Confirm password: ")
     strong_enough = (
         len(password) >= 12
@@ -26,15 +28,19 @@ def create_admin(email: str, full_name: str) -> None:
     with SessionLocal() as db:
         existing = db.scalar(select(User).where(User.role == "administrator"))
         if existing:
-            raise SystemExit("An administrator already exists. Use the authenticated user-management API.")
+            raise SystemExit(
+                "An administrator already exists. Use the authenticated user-management API."
+            )
         if db.scalar(select(User).where(User.email == email.lower())):
             raise SystemExit("That email address is already registered.")
-        db.add(User(
-            email=email.lower(),
-            full_name=full_name,
-            password_hash=hash_password(password),
-            role="administrator",
-        ))
+        db.add(
+            User(
+                email=email.lower(),
+                full_name=full_name,
+                password_hash=hash_password(password),
+                role="administrator",
+            )
+        )
         db.commit()
     print(f"Administrator account created for {email}.")
 

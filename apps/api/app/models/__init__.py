@@ -6,4 +6,12 @@ from app.models.email_verification import EmailVerification
 from app.models.ingestion_job import IngestionJob
 from app.models.user import User
 
-__all__ = ["AuthSession", "Collection", "Document", "DocumentChunk", "EmailVerification", "IngestionJob", "User"]
+__all__ = [
+    "AuthSession",
+    "Collection",
+    "Document",
+    "DocumentChunk",
+    "EmailVerification",
+    "IngestionJob",
+    "User",
+]
