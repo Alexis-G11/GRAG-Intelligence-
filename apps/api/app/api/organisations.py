@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.core.config import settings
 from app.core.security import hash_password
+from app.db.session import set_current_organisation
 from app.models import AuditEvent, Organisation, OrganisationMembership, User
 from app.services.audit import record_audit_event
 
@@ -91,6 +92,7 @@ def create_organisation(payload: OrganisationCreate, user: CurrentUser, db: DbSe
     organisation = Organisation(name=name, slug=slug, created_by=user.id, status="active")
     db.add(organisation)
     db.flush()
+    set_current_organisation(db, organisation.id)
     db.add(
         OrganisationMembership(
             organisation_id=organisation.id,
