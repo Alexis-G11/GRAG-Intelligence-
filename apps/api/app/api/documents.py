@@ -202,7 +202,7 @@ def remove_document(
     key = document.storage_key
     text_key = document.extracted_text_key
     try:
-        delete_document_graph(str(document.id))
+        delete_document_graph(context.id, str(document.id))
     except Exception as exc:
         raise HTTPException(
             status_code=503,
