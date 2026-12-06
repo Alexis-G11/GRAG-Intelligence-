@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.security import hash_password
-from app.db.session import get_db
+from app.db.session import get_db, set_current_organisation
 from app.models import Organisation, OrganisationMembership, User
 
 bearer = HTTPBearer(auto_error=False)
@@ -193,6 +193,7 @@ def get_current_organisation(
     organisation = db.get(Organisation, membership.organisation_id)
     if organisation is None or organisation.status != "active":
         raise HTTPException(status_code=404, detail="Organisation not found")
+    set_current_organisation(db, organisation.id)
     return OrganisationContext(organisation=organisation, membership=membership)
 
 
