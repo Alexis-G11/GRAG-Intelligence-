@@ -11,8 +11,8 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: grag
-          POSTGRES_PASSWORD: grag
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: grag
         ports:
           - 5432:5432
@@ -22,7 +22,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     env:
-      DATABASE_URL: postgresql+psycopg://grag:grag@localhost:5432/grag
+      DATABASE_URL: postgresql+psycopg://grag_app:grag_app@localhost:5432/grag
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,6 +30,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -e '.[dev]'
         working-directory: apps/api
+      - run: PGPASSWORD=postgres psql -h localhost -U postgres -d grag -c "CREATE ROLE grag_app LOGIN PASSWORD 'grag_app' NOSUPERUSER NOBYPASSRLS; GRANT ALL ON SCHEMA public TO grag_app;"
       - run: python -m alembic heads
         working-directory: apps/api
       - run: python -m alembic upgrade head
