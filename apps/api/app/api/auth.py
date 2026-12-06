@@ -182,72 +182,33 @@ def me(user: CurrentUser):
     return user
 
 
-@router.get("/users", response_model=list[UserOut])
-def list_users(
-    db: DbSession,
-    _admin: Annotated[User, Depends(require_roles("administrator"))],
-):
-    return list(db.scalars(select(User).order_by(User.created_at)).all())
-
-
-@router.post("/users", response_model=UserOut, status_code=201)
-def create_user(
-    payload: UserCreate,
-    db: DbSession,
-    _admin: Annotated[User, Depends(require_roles("administrator"))],
-):
-    email = payload.email.lower()
-    if payload.role not in ALLOWED_ROLES or payload.role == "administrator":
-        raise HTTPException(status_code=422, detail="Choose a permitted non-administrator role")
-    if not payload.full_name.strip():
-        raise HTTPException(status_code=422, detail="Full name is required")
-    if db.scalar(select(User).where(User.email == email)):
-        raise HTTPException(status_code=409, detail="A user with this email already exists")
-    user = User(
-        email=email,
-        full_name=payload.full_name.strip(),
-        password_hash=hash_password(payload.password),
-        role=payload.role,
+@router.get("/users")
+def list_users():
+    raise HTTPException(
+        status_code=410,
+        detail="Global user administration has been retired. Use the organisation members API.",
     )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
 
 
-@router.patch("/users/{user_id}/role", response_model=UserOut)
-def update_user_role(
-    user_id: UUID,
-    role: str,
-    db: DbSession,
-    admin: Annotated[User, Depends(require_roles("administrator"))],
-):
-    if role not in ALLOWED_ROLES:
-        raise HTTPException(status_code=422, detail="Invalid role")
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if user.id == admin.id and role != "administrator":
-        raise HTTPException(status_code=409, detail="You cannot remove your own administrator role")
-    user.role = role
-    db.commit()
-    db.refresh(user)
-    return user
+@router.post("/users", status_code=410)
+def create_user():
+    raise HTTPException(
+        status_code=410,
+        detail="Use the organisation invitation API to add members.",
+    )
 
 
-@router.patch("/users/{user_id}/active", response_model=UserOut)
-def set_user_active(
-    user_id: UUID,
-    active: bool,
-    db: DbSession,
-    admin: Annotated[User, Depends(require_roles("administrator"))],
-):
-    user = db.get(User, user_id)
-    if user is None:
-        raise HTTPException(status_code=404, detail="User not found")
-    if user.id == admin.id and not active:
-        raise HTTPException(status_code=409, detail="You cannot deactivate your own account")
-    user.is_active = active
-    db.commit()
-    db.refresh(user)
-    return user
+@router.patch("/users/{user_id}/role", status_code=410)
+def update_user_role(user_id: UUID):
+    raise HTTPException(
+        status_code=410,
+        detail="Use PATCH /organisations/members/{user_id}/role.",
+    )
+
+
+@router.patch("/users/{user_id}/active", status_code=410)
+def set_user_active(user_id: UUID):
+    raise HTTPException(
+        status_code=410,
+        detail="Use PATCH /organisations/members/{user_id}/status.",
+    )
