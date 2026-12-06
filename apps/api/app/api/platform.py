@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession
 from app.models import Organisation, OrganisationMembership, User
@@ -67,8 +67,8 @@ def update_platform_organisation_status(
 @router.get("/overview")
 def platform_overview(db: DbSession, _admin: PlatformSuperAdmin):
     return {
-        "organisations": db.scalar(select(Organisation.id).count()) if False else db.query(Organisation).count(),
-        "users": db.query(User).count(),
-        "memberships": db.query(OrganisationMembership).count(),
-        "active_organisations": db.query(Organisation).filter(Organisation.status == "active").count(),
+        "organisations": db.scalar(select(func.count()).select_from(Organisation)) or 0,
+        "users": db.scalar(select(func.count()).select_from(User)) or 0,
+        "memberships": db.scalar(select(func.count()).select_from(OrganisationMembership)) or 0,
+        "active_organisations": db.scalar(select(func.count()).select_from(Organisation).where(Organisation.status == "active")) or 0,
     }
