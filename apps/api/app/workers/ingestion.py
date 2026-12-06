@@ -1,9 +1,10 @@
 from datetime import UTC, datetime
+from uuid import UUID
 
 from celery import shared_task
 from sqlalchemy import delete
 
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, set_current_organisation
 from app.models import Document, DocumentChunk, IngestionJob
 from app.services.extractors import chunk_pages, extract_document
 from app.services.graph import (
@@ -17,9 +18,14 @@ from app.services.storage import get_object_bytes, put_text_object
 
 
 @shared_task(bind=True, max_retries=3, default_retry_delay=60)
-def ingest_document(self, document_id: str) -> dict:
+def ingest_document(self, document_id: str, organisation_id: str) -> dict:
+    tenant_id = UUID(organisation_id)
     with SessionLocal() as db:
-        document = db.get(Document, document_id)
+        set_current_organisation(db, tenant_id)
+        document = db.query(Document).filter(
+            Document.id == document_id,
+            Document.organisation_id == tenant_id,
+        ).first()
         if document is None:
             return {"status": "missing", "document_id": document_id}
         job = (
@@ -43,9 +49,7 @@ def ingest_document(self, document_id: str) -> dict:
         document.processing_error = None
         db.commit()
         filename, content_type = document.filename, document.content_type
-        organisation_id = document.organisation_id
         storage_key, checksum = document.storage_key, document.checksum_sha256
-        organisation_id = document.organisation_id
 
     try:
         raw = get_object_bytes(storage_key)
@@ -69,6 +73,7 @@ def ingest_document(self, document_id: str) -> dict:
 
         ensure_graph_schema()
         with SessionLocal() as db:
+            set_current_organisation(db, tenant_id)
             db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
             graph_chunks = []
             for chunk, vector in zip(chunks, vectors):
@@ -107,10 +112,17 @@ def ingest_document(self, document_id: str) -> dict:
             upsert_extracted_knowledge(organisation_id, document_id, chunk["id"], extraction)
 
         with SessionLocal() as db:
-            document = db.get(Document, document_id)
+            set_current_organisation(db, tenant_id)
+            document = db.query(Document).filter(
+                Document.id == document_id,
+                Document.organisation_id == tenant_id,
+            ).first()
             job = (
                 db.query(IngestionJob)
-                .filter(IngestionJob.document_id == document_id)
+                .filter(
+                    IngestionJob.document_id == document_id,
+                    IngestionJob.organisation_id == tenant_id,
+                )
                 .order_by(IngestionJob.created_at.desc())
                 .first()
             )
@@ -126,7 +138,11 @@ def ingest_document(self, document_id: str) -> dict:
         return {"status": "indexed", "document_id": document_id, "chunks": len(chunks)}
     except Exception as exc:
         with SessionLocal() as db:
-            document = db.get(Document, document_id)
+            set_current_organisation(db, tenant_id)
+            document = db.query(Document).filter(
+                Document.id == document_id,
+                Document.organisation_id == tenant_id,
+            ).first()
             job = (
                 db.query(IngestionJob)
                 .filter(IngestionJob.document_id == document_id)
