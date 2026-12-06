@@ -105,11 +105,11 @@ CurrentOrganisation = Annotated[OrganisationContext, Depends(get_current_organis
 
 
 def require_roles(*roles: str) -> Callable:
-    def role_dependency(context: CurrentOrganisation) -> OrganisationContext:
+    def role_dependency(user: CurrentUser, context: CurrentOrganisation) -> User:
         if context.role not in roles:
             raise HTTPException(
                 status_code=403, detail="You do not have permission to perform this action"
             )
-        return context
+        return user
 
     return role_dependency
