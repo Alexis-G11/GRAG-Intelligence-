@@ -99,6 +99,14 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
     else:
         if not user.is_active:
             raise HTTPException(status_code=403, detail="Your account is disabled")
+        email_owner = db.scalar(
+            select(User.id).where(User.email == email, User.id != user.id)
+        )
+        if email_owner is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Your verified email is already associated with another account.",
+            )
         user.email = email
         user.email_verified = True
     if settings.platform_super_admin_email and email == settings.platform_super_admin_email.strip().lower():
