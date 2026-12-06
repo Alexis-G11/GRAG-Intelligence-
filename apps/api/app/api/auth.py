@@ -42,6 +42,8 @@ ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
 
 @router.post("/auth/register", response_model=RegisterResponse, status_code=202)
 def register(payload: RegisterRequest, db: DbSession):
+    if settings.app_env.strip().lower() == "production":
+        raise HTTPException(status_code=410, detail="Use Supabase Auth to create new accounts.")
     if not email_delivery_configured():
         raise HTTPException(
             status_code=503,
@@ -93,6 +95,8 @@ def register(payload: RegisterRequest, db: DbSession):
 
 @router.post("/auth/verify-email")
 def verify_email(payload: VerifyEmailRequest, db: DbSession):
+    if settings.app_env.strip().lower() == "production":
+        raise HTTPException(status_code=410, detail="Email verification is managed by Supabase Auth.")
     token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     verification = db.scalar(
         select(EmailVerification)
