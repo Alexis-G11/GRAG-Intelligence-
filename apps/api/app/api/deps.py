@@ -134,6 +134,8 @@ def get_current_user(
     if supabase_user is not None:
         return supabase_user
 
+    if settings.app_env.strip().lower() == "production":
+        raise unauthorized
     try:
         payload = jwt.decode(
             credentials.credentials,
