@@ -16,7 +16,7 @@
 
 ## Required production controls and remaining limitations
 
-- **Database-level tenant enforcement:** application queries are scoped, but PostgreSQL Row Level Security policies have not yet been added. The API currently uses a privileged database connection, so a future missed filter could expose another tenant's records. Add and test RLS before treating the system as fully production-ready.
+- **Database-level tenant enforcement:** PostgreSQL Row Level Security is enabled and forced on collections, documents, ingestion jobs and document chunks. The API sets a transaction-local organisation context after verifying membership. Production startup rejects PostgreSQL superuser or BYPASSRLS roles. Use a dedicated non-superuser application/migration role and test policies against the exact hosted database provider.
 - **Neo4j vector search scale:** vector candidates are retrieved from a shared index and filtered by organisation before returning results. This prevents cross-tenant results from being returned, but a very large tenant population may reduce recall. Evaluate a filterable vector index or tenant-aware index strategy at scale.
 - **Browser token storage:** access and refresh tokens currently live in browser session storage. A hardened production deployment should move refresh tokens to Secure, HttpOnly, SameSite cookies with CSRF protection.
 - **MFA:** enforce MFA for Platform Super Admin accounts and consider requiring it for organisation administrators.
