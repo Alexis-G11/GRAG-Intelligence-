@@ -4,12 +4,19 @@ from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_ENV_FILE = next(
+    (
+        parent / ".env"
+        for parent in Path(__file__).resolve().parents
+        if (parent / ".env").is_file()
+    ),
+    None,
+)
+
+
 class Settings(BaseSettings):
-    # Resolve the repository-root .env independently of the process working directory.
-    model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[4] / ".env",
-        extra="ignore",
-    )
+    # Find the nearest repository/deployment .env without assuming a fixed container path.
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
     app_name: str = "GRAG Intelligence"
     app_env: str = "development"
