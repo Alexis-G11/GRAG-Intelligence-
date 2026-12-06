@@ -1,0 +1,74 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from app.api.deps import CurrentUser, DbSession
+from app.models import Organisation, OrganisationMembership, User
+
+router = APIRouter(prefix="/platform", tags=["platform administration"])
+
+
+def require_platform_super_admin(user: CurrentUser) -> User:
+    if user.platform_role != "super_admin":
+        raise HTTPException(status_code=403, detail="Platform Super Admin access required")
+    return user
+
+
+PlatformSuperAdmin = Annotated[User, Depends(require_platform_super_admin)]
+
+
+class OrganisationStatusUpdate(BaseModel):
+    status: str
+
+
+@router.get("/organisations")
+def list_platform_organisations(
+    db: DbSession,
+    _admin: PlatformSuperAdmin,
+):
+    rows = db.execute(
+        select(Organisation, User.email)
+        .outerjoin(User, User.id == Organisation.created_by)
+        .order_by(Organisation.created_at.desc())
+    ).all()
+    return [
+        {
+            "id": str(org.id),
+            "name": org.name,
+            "slug": org.slug,
+            "status": org.status,
+            "created_by_email": email,
+            "created_at": org.created_at,
+        }
+        for org, email in rows
+    ]
+
+
+@router.patch("/organisations/{organisation_id}/status")
+def update_platform_organisation_status(
+    organisation_id: UUID,
+    payload: OrganisationStatusUpdate,
+    db: DbSession,
+    _admin: PlatformSuperAdmin,
+):
+    if payload.status not in {"active", "suspended"}:
+        raise HTTPException(status_code=422, detail="Status must be active or suspended")
+    organisation = db.get(Organisation, organisation_id)
+    if organisation is None:
+        raise HTTPException(status_code=404, detail="Organisation not found")
+    organisation.status = payload.status
+    db.commit()
+    return {"id": str(organisation.id), "status": organisation.status}
+
+
+@router.get("/overview")
+def platform_overview(db: DbSession, _admin: PlatformSuperAdmin):
+    return {
+        "organisations": db.scalar(select(Organisation.id).count()) if False else db.query(Organisation).count(),
+        "users": db.query(User).count(),
+        "memberships": db.query(OrganisationMembership).count(),
+        "active_organisations": db.query(Organisation).filter(Organisation.status == "active").count(),
+    }
