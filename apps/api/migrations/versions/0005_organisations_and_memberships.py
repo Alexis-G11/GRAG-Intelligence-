@@ -34,7 +34,6 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.UniqueConstraint("slug", name="uq_organisations_slug"),
     )
-    op.create_index("ix_organisations_slug", "organisations", ["slug"], unique=True)
 
     legacy_admin = bind.execute(
         sa.text("SELECT id FROM users WHERE role = 'administrator' ORDER BY created_at, id LIMIT 1")
