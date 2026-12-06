@@ -1,6 +1,6 @@
 # GRAG Intelligence
 
-A private document-intelligence platform powered by graph-enhanced retrieval. It is intended for a single organisation's controlled deployment, not a multi-tenant SaaS subscription product.
+A multi-tenant document-intelligence platform powered by graph-enhanced retrieval. Each organisation has an isolated workspace, membership roles, private document storage and organisation-scoped AI retrieval.
 
 ## Architecture
 
@@ -29,7 +29,7 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 ### Supabase
 - Create a Supabase project.
 - Copy the PostgreSQL connection string and set it as `DATABASE_URL` on both Render services.
-- Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` on both Render services.
+- Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` on both Render services. Configure `PLATFORM_SUPER_ADMIN_EMAIL` to the verified email reserved for the platform owner.
 - Create a private Storage bucket named `grag-documents`, or allow the API startup routine to create it using the service-role key.
 - Never expose the service-role key to the browser or a `VITE_` variable.
 
@@ -46,10 +46,10 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 - New users register with their full name, email address, password, and password confirmation.
 - Passwords must be at least 12 characters and include uppercase, lowercase, a number, and a special character. Passwords are hashed with Argon2; plaintext passwords are never stored.
 - New accounts receive a one-time email verification link that expires after 24 hours.
-- This is a private, single-organisation deployment. Verified self-registered accounts remain pending until an administrator activates them, and receive the least-privileged `viewer` role by default.
+- Supabase Auth is the primary identity provider for SaaS sign-in, signup, email verification and password handling. The API provisions a local profile only after validating the bearer token with Supabase. New verified users must create or join an organisation before accessing its data. Existing custom-auth endpoints remain temporarily available for legacy installations during migration.
 - Create the first administrator with `docker compose run --rm api grag-admin create-admin --email admin@example.com --name "System Administrator"`. The CLI prompts for a strong password.
 - Configure SMTP on the API service before enabling registration: `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, and `SMTP_USE_TLS`. Set `WEB_ORIGIN` to the public frontend URL so verification links return to the correct application.
-- Administrators can review verified accounts under **Users & Access** and activate approved users.
+- Organisation administrators can invite members through Supabase Auth and manage membership roles and status. The Platform Super Admin is configured separately through `PLATFORM_SUPER_ADMIN_EMAIL`.
 
 ## Environment variables
 
@@ -57,7 +57,7 @@ See `.env.example`. Production secrets must be set in the hosting providers' sec
 
 ## Release checks
 
-Before using real company documents, verify database migrations, login and role permissions, private object upload/download/delete, OCR and document extraction, background job retries, graph indexing, vector and keyword retrieval, answer citations, tenant/data access boundaries, backups, and production CORS. A successful frontend build alone does not establish production readiness.
+Before production, run the migration on a verified backup, validate Supabase signup/confirmation/login/invitation, test two organisations with deliberately overlapping document and entity names, verify PostgreSQL/Neo4j/storage isolation, test worker retries and deletion, inspect CI results, configure TLS/CORS/secrets, and perform restore drills. The tenancy migration must not be applied until the complete application batch and tests have been reviewed. A successful frontend build alone does not establish production readiness.
 
 ## Security
 
