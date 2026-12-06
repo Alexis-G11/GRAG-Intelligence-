@@ -159,10 +159,21 @@ def invite_member(
         )
         if membership is not None:
             raise HTTPException(status_code=409, detail="This person is already a member")
-        raise HTTPException(
-            status_code=409,
-            detail="This email already has an account. Ask the user to sign in and request workspace access.",
+        if existing.supabase_user_id is None or not existing.email_verified:
+            raise HTTPException(
+                status_code=409,
+                detail="This account must complete verified Supabase account linking before joining another workspace.",
+            )
+        db.add(
+            OrganisationMembership(
+                organisation_id=context.id,
+                user_id=existing.id,
+                role=payload.role,
+                status="active",
+            )
         )
+        db.commit()
+        return {"message": "Existing account added to this organisation", "email": email, "role": payload.role}
     try:
         response = httpx.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/invite",
