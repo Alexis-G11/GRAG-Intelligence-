@@ -29,6 +29,23 @@ def set_current_organisation(db: Session, organisation_id: UUID) -> None:
     )
 
 
+
+def validate_database_role() -> None:
+    if settings.app_env.strip().lower() != "production":
+        return
+    with engine.connect() as connection:
+        role = connection.execute(
+            text(
+                "SELECT rolsuper, rolbypassrls FROM pg_roles "
+                "WHERE rolname = current_user"
+            )
+        ).one_or_none()
+    if role is None or role.rolsuper or role.rolbypassrls:
+        raise RuntimeError(
+            "Production DATABASE_URL must use a non-superuser PostgreSQL role "
+            "without BYPASSRLS so tenant row-level security is enforced."
+        )
+
 def get_db():
     db = SessionLocal()
     try:
