@@ -11,6 +11,7 @@ from app.api.graph import router as graph_router
 from app.api.health import router as health_router
 from app.api.ingestion import router as ingestion_router
 from app.api.organisations import router as organisations_router
+from app.api.platform import router as platform_router
 from app.core.config import settings
 from app.services.bootstrap import ensure_bootstrap_admin
 from app.services.storage import ensure_bucket
@@ -50,6 +51,7 @@ for router in (
     documents_router,
     ingestion_router,
     organisations_router,
+    platform_router,
     assistant_router,
     graph_router,
 ):
