@@ -14,6 +14,7 @@ from app.api.organisations import router as organisations_router
 from app.api.platform import router as platform_router
 from app.core.config import settings, validate_runtime_configuration
 from app.services.bootstrap import ensure_bootstrap_admin
+from app.services.graph import ensure_graph_schema
 from app.services.storage import ensure_bucket
 
 
@@ -22,6 +23,7 @@ async def lifespan(_app: FastAPI):
     validate_runtime_configuration()
     # Verify object storage before accepting uploads.
     ensure_bucket()
+    ensure_graph_schema()
 
     # Create the first administrator if one does not already exist.
     ensure_bootstrap_admin()
