@@ -78,5 +78,9 @@ def validate_runtime_configuration() -> None:
         )
     if len(settings.jwt_secret) < 32 or settings.jwt_secret == "replace-this-development-secret-before-deployment":
         raise RuntimeError("JWT_SECRET must be a unique random value of at least 32 characters")
+    if settings.app_debug:
+        raise RuntimeError("APP_DEBUG must be false in production")
+    if not settings.supabase_url.startswith("https://"):
+        raise RuntimeError("SUPABASE_URL must use HTTPS in production")
     if not settings.web_origin.startswith("https://"):
         raise RuntimeError("WEB_ORIGIN must use HTTPS in production")
