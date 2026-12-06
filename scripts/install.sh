@@ -35,7 +35,8 @@ if [[ ! -s "$BACKUP" ]]; then
 fi
 echo "Database backup created: $BACKUP"
 
-# The API container applies Alembic migrations at startup.
+# Apply migrations only after the backup has been verified.
+docker compose run --rm api alembic upgrade head
 docker compose up -d --build
 docker compose ps
 echo "Deployment containers started. Verify /api/v1/health and inspect API/worker logs."
