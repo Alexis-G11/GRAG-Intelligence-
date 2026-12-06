@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.models import Document, IngestionJob, User
 from sqlalchemy import select
+from app.services.audit import record_audit_event
 from app.services.documents import (
     create_document,
     delete_document_record,
@@ -88,7 +89,7 @@ def _save_one(
             file.filename or "document",
             content,
         )
-        return create_document(
+        document = create_document(
             db,
             organisation_id=organisation_id,
             filename=file.filename or "document",
@@ -99,6 +100,17 @@ def _save_one(
             collection_id=collection_id,
             uploaded_by=user.id,
         )
+        record_audit_event(
+            db,
+            organisation_id=organisation_id,
+            actor_user_id=user.id,
+            action="document.uploaded",
+            target_type="document",
+            target_id=str(document.id),
+            details={"filename": document.filename, "size_bytes": document.size_bytes},
+        )
+        db.commit()
+        return document
     except Exception:
         if key:
             try:
@@ -201,6 +213,15 @@ def reindex_organisation_documents(
     if not documents:
         return {"queued": 0, "message": "This organisation has no documents to reindex."}
 
+    record_audit_event(
+        db,
+        organisation_id=context.id,
+        actor_user_id=_user.id,
+        action="documents.reindex_queued",
+        target_type="organisation",
+        target_id=str(context.id),
+        details={"document_count": len(documents)},
+    )
     for document in documents:
         document.status = "queued"
         document.processing_error = None
@@ -244,6 +265,15 @@ def remove_document(
             detail="Could not safely remove the document from the knowledge graph",
         ) from exc
 
+    record_audit_event(
+        db,
+        organisation_id=context.id,
+        actor_user_id=_user.id,
+        action="document.deleted",
+        target_type="document",
+        target_id=str(document.id),
+        details={"filename": document.filename},
+    )
     delete_document_record(db, document)
     try:
         delete_object(key)
