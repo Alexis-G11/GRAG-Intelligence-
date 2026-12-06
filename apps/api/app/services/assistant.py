@@ -1,11 +1,13 @@
+from uuid import UUID
+
 from app.services.llm import chat_json
 from app.services.retrieval import hybrid_retrieve
 
 ANSWER_SYSTEM = """You are a careful document research assistant. Answer only from the supplied evidence. Every material factual claim must have one or more citations using [S1], [S2], etc. If evidence is incomplete, say what is unknown. Never invent citations, document contents, page numbers, dates, or relationships. Distinguish direct evidence from inference. Return JSON with keys answer, insufficient_evidence, and used_sources (an array of source labels)."""
 
 
-def answer_question(question: str) -> dict:
-    sources = hybrid_retrieve(question, limit=10)
+def answer_question(organisation_id: UUID, question: str) -> dict:
+    sources = hybrid_retrieve(organisation_id, question, limit=10)
     if not sources:
         return {
             "answer": "I could not find supporting passages in the indexed documents.",
