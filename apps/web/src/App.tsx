@@ -160,8 +160,28 @@ export default function App() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.msg ?? data.message ?? "Email or password is incorrect.");
-      const profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
-      const profile = await profileResponse.json();
+      let profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
+      let profile = await profileResponse.json();
+      if (profileResponse.status === 409) {
+        const legacyPassword = window.prompt("This email belongs to an existing GRAG account. Enter your previous GRAG password to securely link the account.");
+        if (!legacyPassword) throw new Error("Account linking was cancelled. Your existing account has not been changed.");
+        const legacyResponse = await fetch(API + "/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password: legacyPassword }),
+        });
+        const legacySession = await legacyResponse.json().catch(() => ({}));
+        if (!legacyResponse.ok) throw new Error("The previous GRAG account could not be verified. Check the old password or ask an administrator for help.");
+        const linkResponse = await fetch(API + "/api/v1/auth/link-supabase", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + legacySession.access_token },
+          body: JSON.stringify({ supabase_access_token: data.access_token }),
+        });
+        const linkResult = await linkResponse.json().catch(() => ({}));
+        if (!linkResponse.ok) throw new Error(linkResult.detail ?? "Could not link the existing account.");
+        profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
+        profile = await profileResponse.json();
+      }
       if (!profileResponse.ok) throw new Error(profile.detail ?? "Could not load your account.");
       saveSession({ access_token: data.access_token, refresh_token: data.refresh_token, expires_in: data.expires_in, user: profile });
     } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
