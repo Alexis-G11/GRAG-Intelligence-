@@ -237,6 +237,8 @@ def link_legacy_account(
         raise HTTPException(status_code=409, detail="This account is already linked to another Supabase identity")
     user.supabase_user_id = supabase_user_id
     user.email_verified = True
+    if settings.platform_super_admin_email and user.email.lower() == settings.platform_super_admin_email.strip().lower():
+        user.platform_role = "super_admin"
     db.commit()
     return {"message": "Your existing account is now linked to Supabase Auth."}
 
