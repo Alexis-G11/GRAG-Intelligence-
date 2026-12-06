@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     neo4j_password: str = "password"
     redis_url: str = "redis://localhost:6379/0"
     supabase_url: str = ""
+    supabase_anon_key: str = ""
     supabase_service_role_key: str = ""
     supabase_storage_bucket: str = "grag-documents"
     max_upload_bytes: int = 30 * 1024 * 1024
@@ -44,6 +45,7 @@ class Settings(BaseSettings):
     bootstrap_admin_email: str = ""
     bootstrap_admin_name: str = "System Administrator"
     bootstrap_admin_password: str = ""
+    platform_super_admin_email: str = ""
 
 
 @lru_cache
