@@ -47,7 +47,8 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 - The sign-in screen includes a **Create Account** action directly below the sign-in button.
 - New users register with their full name, email address, password, and password confirmation.
 - Supabase Auth handles password storage, password verification and email confirmation. The application never stores a user's Supabase password.
-- Supabase Auth is the primary identity provider for SaaS sign-in, signup, email verification and password handling. The API provisions a local profile only after validating the bearer token with Supabase. New verified users must create or join an organisation before accessing its data. Existing custom-auth endpoints remain temporarily available for legacy installations during migration.
+- Supabase Auth is the primary identity provider for SaaS sign-in, signup, email verification and password handling. The API provisions a local profile only after validating the bearer token with Supabase. New verified users must create or join an organisation before accessing its data.
+- Existing users should create/confirm a Supabase account using the same email address, then sign in. If a legacy account is detected, the frontend asks for the previous GRAG password and links the verified identities. Email matching alone never links accounts.
 - Configure a custom SMTP provider in Supabase Auth for production verification and invitation emails. Set the Site URL and allowed redirect URLs to the frontend origin.
 - `PLATFORM_SUPER_ADMIN_EMAIL` is the server-side allowlist for the initial platform owner. That person must sign up through Supabase Auth and verify the email address.
 - Organisation administrators can invite members through Supabase Auth and manage membership roles and status. The Platform Super Admin is configured separately through `PLATFORM_SUPER_ADMIN_EMAIL`.
