@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
-from app.models import User
+from app.models import Document, IngestionJob, User
+from sqlalchemy import select
 from app.services.documents import (
     create_document,
     delete_document_record,
@@ -186,6 +187,40 @@ async def bulk_upload(
             logger.exception("Bulk upload failed for file %s", file.filename or "document")
             results.append(BulkUploadItem(filename=file.filename or "document", error="Storage or database error"))
     return results
+
+
+@router.post("/reindex", status_code=status.HTTP_202_ACCEPTED)
+def reindex_organisation_documents(
+    db: DbSession,
+    context: CurrentOrganisation,
+    _user: Annotated[User, Depends(require_roles("administrator", "manager"))],
+):
+    documents = db.scalars(
+        select(Document).where(Document.organisation_id == context.id)
+    ).all()
+    if not documents:
+        return {"queued": 0, "message": "This organisation has no documents to reindex."}
+
+    for document in documents:
+        document.status = "queued"
+        document.processing_error = None
+        db.add(
+            IngestionJob(
+                organisation_id=context.id,
+                document_id=document.id,
+                stage="queued",
+            )
+        )
+    db.commit()
+
+    queued = 0
+    for document in documents:
+        try:
+            ingest_document.delay(str(document.id), str(context.id))
+            queued += 1
+        except Exception:
+            logger.exception("Could not schedule reindex for document %s", document.id)
+    return {"queued": queued, "total": len(documents)}
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
