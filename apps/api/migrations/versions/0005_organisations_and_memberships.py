@@ -9,7 +9,7 @@ from alembic import op
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-revision = "0005_organisations_and_memberships"
+revision = "0005_org_tenancy"
 down_revision = "0004_email_verifications"
 branch_labels = None
 depends_on = None
