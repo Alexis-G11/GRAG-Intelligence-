@@ -30,7 +30,10 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             return {"status": "missing", "document_id": document_id}
         job = (
             db.query(IngestionJob)
-            .filter(IngestionJob.document_id == document.id)
+            .filter(
+                IngestionJob.document_id == document.id,
+                IngestionJob.organisation_id == tenant_id,
+            )
             .order_by(IngestionJob.created_at.desc())
             .first()
         )
@@ -145,7 +148,10 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             ).first()
             job = (
                 db.query(IngestionJob)
-                .filter(IngestionJob.document_id == document_id)
+                .filter(
+                    IngestionJob.document_id == document_id,
+                    IngestionJob.organisation_id == tenant_id,
+                )
                 .order_by(IngestionJob.created_at.desc())
                 .first()
             )
