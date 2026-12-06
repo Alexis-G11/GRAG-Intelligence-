@@ -99,8 +99,7 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
     else:
         if not user.is_active:
             raise HTTPException(status_code=403, detail="Your account is disabled")
-        if user.email != email:
-            user.email = email
+        user.email = email
         user.email_verified = True
     invited_memberships = db.scalars(
         select(OrganisationMembership).where(
@@ -110,10 +109,8 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
     ).all()
     for membership in invited_memberships:
         membership.status = "active"
-    if invited_memberships or not user.email_verified:
-        user.email_verified = True
-    if invited_memberships or user.email != email:
-        db.commit()
+    user.email_verified = True
+    db.commit()
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Your account is disabled")
     return user
