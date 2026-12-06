@@ -23,6 +23,7 @@ class UserOut(BaseModel):
     email: EmailStr
     full_name: str
     role: str
+    platform_role: str = "user"
     is_active: bool
     email_verified: bool
     created_at: datetime
