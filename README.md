@@ -19,8 +19,9 @@ Supabase Storage is used for original uploads and extracted text artifacts. Supa
 1. Copy `.env.example` to `.env`.
 2. Set `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` for the private document bucket.
 3. Start local PostgreSQL, Neo4j and Redis with `docker compose up --build`.
-4. The API runs Alembic migrations before starting.
-5. Start the web app from `apps/web` with `npm install && npm run dev`.
+4. Apply migrations explicitly after confirming a database backup exists: `docker compose run --rm api alembic upgrade head`.
+5. Start the API and worker with `docker compose up -d --build`.
+6. Start the web app from `apps/web` with `npm install && npm run dev`.
 
 The API uses local PostgreSQL in Docker by default. For local testing against Supabase PostgreSQL instead, set `DATABASE_URL` to your Supabase PostgreSQL connection string and do not use the local PostgreSQL service as the API database.
 
@@ -35,7 +36,7 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 - Never expose the service-role key to the browser or a `VITE_` variable.
 
 ### Render
-Create an API web service and a separate Celery worker from `apps/api`. Both require the same database, Neo4j, Redis, Supabase Storage, JWT and AI environment variables. Run `alembic upgrade head` as the API's pre-deploy or startup migration step. Start the API with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Start the worker with the repository's Celery application command.
+Create an API web service and a separate Celery worker from `apps/api`. Both require the same database, Neo4j, Redis, Supabase Storage, JWT and AI environment variables. Run `alembic upgrade head` as an explicit pre-deploy migration step only after taking and verifying a database backup. Do not hide migration execution inside the API start command. Start the API with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Start the worker with the repository's Celery application command.
 
 ### Vercel
 Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set `VITE_API_URL` to the deployed Render API URL, `VITE_SUPABASE_URL` to the Supabase project URL, and `VITE_SUPABASE_ANON_KEY` to the Supabase publishable/anon key. Configure the production frontend origin in the API's `WEB_ORIGIN`. The service-role key must never be added to Vercel.
