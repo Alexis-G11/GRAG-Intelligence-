@@ -54,3 +54,22 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+def validate_runtime_configuration() -> None:
+    if settings.app_env.strip().lower() != "production":
+        return
+    required = {
+        "SUPABASE_URL": settings.supabase_url,
+        "SUPABASE_ANON_KEY": settings.supabase_anon_key,
+        "SUPABASE_SERVICE_ROLE_KEY": settings.supabase_service_role_key,
+        "PLATFORM_SUPER_ADMIN_EMAIL": settings.platform_super_admin_email,
+    }
+    missing = [name for name, value in required.items() if not value.strip()]
+    if missing:
+        raise RuntimeError(
+            "Production configuration is incomplete. Set: " + ", ".join(missing)
+        )
+    if len(settings.jwt_secret) < 32 or settings.jwt_secret == "replace-this-development-secret-before-deployment":
+        raise RuntimeError("JWT_SECRET must be a unique random value of at least 32 characters")
+    if not settings.web_origin.startswith("https://"):
+        raise RuntimeError("WEB_ORIGIN must use HTTPS in production")
