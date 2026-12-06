@@ -6,7 +6,9 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from app.api.deps import CurrentUser, DbSession
+from app.db.session import set_current_organisation
 from app.models import Organisation, OrganisationMembership, User
+from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/platform", tags=["platform administration"])
 
@@ -52,14 +54,25 @@ def update_platform_organisation_status(
     organisation_id: UUID,
     payload: OrganisationStatusUpdate,
     db: DbSession,
-    _admin: PlatformSuperAdmin,
+    admin: PlatformSuperAdmin,
 ):
     if payload.status not in {"active", "suspended"}:
         raise HTTPException(status_code=422, detail="Status must be active or suspended")
     organisation = db.get(Organisation, organisation_id)
     if organisation is None:
         raise HTTPException(status_code=404, detail="Organisation not found")
+    previous_status = organisation.status
+    set_current_organisation(db, organisation.id)
     organisation.status = payload.status
+    record_audit_event(
+        db,
+        organisation_id=organisation.id,
+        actor_user_id=admin.id,
+        action="platform.organisation_status_changed",
+        target_type="organisation",
+        target_id=str(organisation.id),
+        details={"previous_status": previous_status, "new_status": payload.status},
+    )
     db.commit()
     return {"id": str(organisation.id), "status": organisation.status}
 
