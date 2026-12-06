@@ -12,7 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.core.config import settings
 from app.core.security import hash_password
-from app.models import Organisation, OrganisationMembership, User
+from app.models import AuditEvent, Organisation, OrganisationMembership, User
+from app.services.audit import record_audit_event
 
 router = APIRouter(prefix="/organisations", tags=["organisations"])
 ALLOWED_MEMBER_ROLES = {"manager", "analyst", "viewer"}
@@ -98,6 +99,15 @@ def create_organisation(payload: OrganisationCreate, user: CurrentUser, db: DbSe
             status="active",
         )
     )
+    record_audit_event(
+        db,
+        organisation_id=organisation.id,
+        actor_user_id=user.id,
+        action="organisation.created",
+        target_type="organisation",
+        target_id=str(organisation.id),
+        details={"name": name, "slug": slug},
+    )
     try:
         db.commit()
     except IntegrityError as exc:
@@ -172,6 +182,15 @@ def invite_member(
                 status="active",
             )
         )
+        record_audit_event(
+            db,
+            organisation_id=context.id,
+            actor_user_id=_admin.id,
+            action="member.added",
+            target_type="user",
+            target_id=str(existing.id),
+            details={"email": email, "role": payload.role},
+        )
         db.commit()
         return {"message": "Existing account added to this organisation", "email": email, "role": payload.role}
     try:
@@ -219,6 +238,15 @@ def invite_member(
                 status="invited",
             )
         )
+        record_audit_event(
+            db,
+            organisation_id=context.id,
+            actor_user_id=_admin.id,
+            action="member.invited",
+            target_type="user",
+            target_id=str(user.id),
+            details={"email": email, "role": payload.role},
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -246,9 +274,46 @@ def update_member_role(
         raise HTTPException(status_code=404, detail="Organisation member not found")
     if user_id == admin.id and payload.role != "administrator":
         raise HTTPException(status_code=409, detail="You cannot remove your own administrator role")
+    previous_role = membership.role
     membership.role = payload.role
+    record_audit_event(
+        db,
+        organisation_id=context.id,
+        actor_user_id=admin.id,
+        action="member.role_changed",
+        target_type="user",
+        target_id=str(user_id),
+        details={"previous_role": previous_role, "new_role": payload.role},
+    )
     db.commit()
     return {"user_id": str(user_id), "role": membership.role, "status": membership.status}
+
+
+@router.get("/audit-events")
+def list_audit_events(
+    db: DbSession,
+    context: CurrentOrganisation,
+    _admin: Annotated[User, Depends(require_roles("administrator", "manager"))],
+    limit: int = 100,
+):
+    rows = db.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.organisation_id == context.id)
+        .order_by(AuditEvent.created_at.desc())
+        .limit(min(max(limit, 1), 250))
+    ).all()
+    return [
+        {
+            "id": str(row.id),
+            "actor_user_id": str(row.actor_user_id) if row.actor_user_id else None,
+            "action": row.action,
+            "target_type": row.target_type,
+            "target_id": row.target_id,
+            "details": row.details,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
 
 
 @router.patch("/members/{user_id}/status")
@@ -269,6 +334,16 @@ def update_member_status(
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Organisation member not found")
+    previous_status = membership.status
     membership.status = "active" if active else "suspended"
+    record_audit_event(
+        db,
+        organisation_id=context.id,
+        actor_user_id=admin.id,
+        action="member.status_changed",
+        target_type="user",
+        target_id=str(user_id),
+        details={"previous_status": previous_status, "new_status": membership.status},
+    )
     db.commit()
     return {"user_id": str(user_id), "status": membership.status}
