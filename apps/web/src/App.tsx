@@ -3,11 +3,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users, UploadCloud, Send, RefreshCw, LogOut } from "lucide-react";
 
 const API = import.meta.env.VITE_API_URL ?? "";
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? "";
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 type Role = "administrator" | "manager" | "analyst" | "viewer";
 type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
 type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings";
 type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
+type Organisation = { id: string; name: string; slug: string; status: string; role: Role };
 const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { name: "Overview", icon: LayoutDashboard, group: "WORKSPACE" }, { name: "Documents", icon: Files, group: "WORKSPACE" },
   { name: "Search", icon: FileSearch, group: "WORKSPACE" }, { name: "AI Assistant", icon: Sparkles, group: "INTELLIGENCE" },
@@ -18,7 +21,7 @@ const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
 async function request(path: string, token: string, init: RequestInit = {}) {
   const response = await fetch(API + "/api/v1" + path, {
     ...init,
-    headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + token, ...init.headers },
+    headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + token, ...(sessionStorage.getItem("grag-organisation-id") ? { "X-Organisation-ID": sessionStorage.getItem("grag-organisation-id")! } : {}), ...init.headers },
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -37,22 +40,27 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [organisations, setOrganisations] = useState<Organisation[]>([]);
+  const [organisationId, setOrganisationId] = useState(() => sessionStorage.getItem("grag-organisation-id") ?? "");
 
   useEffect(() => {
     fetch(API + "/api/v1/health").then((r) => { if (!r.ok) throw new Error(); setApi("online"); }).catch(() => setApi("offline"));
   }, []);
 
   useEffect(() => {
-    const verificationToken = new URLSearchParams(window.location.search).get("verify");
-    if (!verificationToken) return;
+    const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+    const accessToken = fragment.get("access_token");
+    const refreshToken = fragment.get("refresh_token") ?? "";
+    if (!accessToken) return;
     window.history.replaceState({}, "", window.location.pathname);
-    fetch(API + "/api/v1/auth/verify-email", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: verificationToken }) })
+    fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + accessToken } })
       .then(async (response) => {
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.detail ?? "Email verification failed.");
-        setAuthNotice(data.message ?? "Email verified. You can now sign in.");
+        const user = await response.json();
+        if (!response.ok) throw new Error(user.detail ?? "Email confirmation failed.");
+        saveSession({ access_token: accessToken, refresh_token: refreshToken, expires_in: 3600, user });
+        setAuthNotice("Email verified. Your account is ready.");
       })
-      .catch((e) => setError(e instanceof Error ? e.message : "Email verification failed."));
+      .catch((e) => setError(e instanceof Error ? e.message : "Email confirmation failed."));
   }, []);
 
   useEffect(() => {
@@ -66,8 +74,28 @@ export default function App() {
         setSession(null);
       }
     });
+    request("/organisations", session.access_token).then(async (items: Organisation[]) => {
+      if (!active) return;
+      setOrganisations(items);
+      let selected = items.find((item) => item.id === sessionStorage.getItem("grag-organisation-id"));
+      if (!selected && items.length) selected = items[0];
+      if (!selected && items.length === 0) {
+        const workspaceName = window.prompt("Welcome! What should your organisation workspace be called?");
+        if (workspaceName?.trim()) {
+          const created = await request("/organisations", session.access_token, { method: "POST", body: JSON.stringify({ name: workspaceName.trim() }) });
+          selected = created;
+          setOrganisations([created]);
+        }
+      }
+      if (selected && active) {
+        sessionStorage.setItem("grag-organisation-id", selected.id);
+        setOrganisationId(selected.id);
+        const current = await request("/organisations/current", session.access_token);
+        setSession((value) => value ? { ...value, user: { ...value.user, role: current.role } } : null);
+      }
+    }).catch((e) => { if (active) setError((e as Error).message); });
     return () => { active = false; };
-  }, []);
+  }, [session?.access_token]);
 
   function saveSession(next: Session) {
     sessionStorage.setItem("grag-session", JSON.stringify(next));
@@ -85,24 +113,33 @@ export default function App() {
     setError("");
     setAuthNotice("");
     try {
-      const response = await fetch(API + "/api/v1/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) });
+      if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase Auth is not configured in the frontend environment.");
+      const response = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+        body: JSON.stringify({ email, password }),
+      });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail ?? "Login failed");
-      saveSession(data);
+      if (!response.ok) throw new Error(data.msg ?? data.message ?? "Email or password is incorrect.");
+      const profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
+      const profile = await profileResponse.json();
+      if (!profileResponse.ok) throw new Error(profile.detail ?? "Could not load your account.");
+      saveSession({ access_token: data.access_token, refresh_token: data.refresh_token, expires_in: data.expires_in, user: profile });
     } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
   }
 
   async function register(fullName: string, email: string, password: string) {
     setError("");
     setAuthNotice("");
-    const response = await fetch(API + "/api/v1/auth/register", {
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase Auth is not configured in the frontend environment.");
+    const response = await fetch(SUPABASE_URL + "/auth/v1/signup", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ full_name: fullName, email, password }),
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+      body: JSON.stringify({ email, password, data: { full_name: fullName } }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail ?? "Account registration failed.");
-    setAuthNotice(data.message ?? "If this email can be registered, a verification link will be sent shortly.");
+    if (!response.ok) throw new Error(data.msg ?? data.message ?? "Account registration failed.");
+    setAuthNotice("Check your email and confirm your account. After confirmation, sign in and create your organisation workspace.");
   }
 
   if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} />;
@@ -124,7 +161,7 @@ export default function App() {
         <button className="profile-button" onClick={signOut}><span className="avatar">{session.user.full_name.slice(0,1).toUpperCase()}</span><span><b>{session.user.full_name}</b><small>{session.user.role}</small></span><LogOut size={16}/></button>
       </aside>
       <main>
-        <header><span>Workspace　/　<b>{page}</b></span><span className={"api " + api}>● API {api}</span></header>
+        <header><span>Workspace　/　<b>{page}</b></span><span className="header-tools">{organisations.length > 1 && <select value={organisationId} onChange={async (e) => { const id = e.target.value; sessionStorage.setItem("grag-organisation-id", id); setOrganisationId(id); try { const current = await request("/organisations/current", session!.access_token); setSession((value) => value ? { ...value, user: { ...value.user, role: current.role } } : null); } catch (err) { setError((err as Error).message); } }}>{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>}<span className={"api " + api}>● API {api}</span></span></header>
         <div className="content">
           {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
           {page === "Overview" && <Overview onNavigate={setPage} />}
@@ -245,7 +282,7 @@ function Login({
             <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); }}>Back to Sign In</button>
           </div>
         )}
-        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email and receive administrator approval before signing in.</small>}
+        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email before signing in.</small>}
       </form>
     </div>
   );
