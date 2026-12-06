@@ -1,6 +1,6 @@
 import hashlib
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from supabase import Client, create_client
 
@@ -28,9 +28,9 @@ def ensure_bucket() -> None:
         )
 
 
-def store_upload(filename: str, content: bytes) -> tuple[str, str]:
+def store_upload(organisation_id: UUID, filename: str, content: bytes) -> tuple[str, str]:
     suffix = Path(filename).suffix.lower()[:12]
-    key = f"originals/{uuid4().hex}{suffix}"
+    key = f"organisations/{organisation_id}/originals/{uuid4().hex}{suffix}"
     checksum = hashlib.sha256(content).hexdigest()
     _client().storage.from_(settings.supabase_storage_bucket).upload(
         path=key,
