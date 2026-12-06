@@ -43,6 +43,7 @@ def ingest_document(self, document_id: str) -> dict:
         document.processing_error = None
         db.commit()
         filename, content_type = document.filename, document.content_type
+        organisation_id = document.organisation_id
         storage_key, checksum = document.storage_key, document.checksum_sha256
         organisation_id = document.organisation_id
 
@@ -95,14 +96,15 @@ def ingest_document(self, document_id: str) -> dict:
         # Remove the old graph document and its old chunks before writing a fresh version.
         from app.services.graph import delete_document_graph
 
-        delete_document_graph(document_id)
+        delete_document_graph(organisation_id, document_id)
         upsert_document_chunks(
+            organisation_id,
             {"id": document_id, "filename": filename, "checksum": checksum},
             graph_chunks,
         )
         for chunk in graph_chunks:
             extraction = extract_entities_and_relations(chunk["content"])
-            upsert_extracted_knowledge(document_id, chunk["id"], extraction)
+            upsert_extracted_knowledge(organisation_id, document_id, chunk["id"], extraction)
 
         with SessionLocal() as db:
             document = db.get(Document, document_id)
