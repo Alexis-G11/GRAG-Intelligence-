@@ -23,6 +23,10 @@ def set_current_organisation(db: Session, organisation_id: UUID) -> None:
     # Store the tenant on the ORM session. The after_begin hook applies it
     # transaction-locally after every commit, preventing pooled-connection leakage.
     db.info["organisation_id"] = str(organisation_id)
+    db.execute(
+        text("SELECT set_config('app.current_organisation_id', :organisation_id, true)"),
+        {"organisation_id": str(organisation_id)},
+    )
 
 
 def get_db():
