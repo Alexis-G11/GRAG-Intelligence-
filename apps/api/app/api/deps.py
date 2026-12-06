@@ -101,6 +101,8 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
             raise HTTPException(status_code=403, detail="Your account is disabled")
         user.email = email
         user.email_verified = True
+    if settings.platform_super_admin_email and email == settings.platform_super_admin_email.strip().lower():
+        user.platform_role = "super_admin"
     invited_memberships = db.scalars(
         select(OrganisationMembership).where(
             OrganisationMembership.user_id == user.id,
