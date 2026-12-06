@@ -55,6 +55,13 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 
 See `.env.example`. Production secrets must be set in the hosting providers' secret/environment-variable dashboards, not committed to Git.
 
+## Versioned releases and installation
+
+- Create and push a version tag such as `v1.0.0` to publish a source archive and matching SHA-256 checksum through GitHub Releases.
+- Verify an archive with `sha256sum -c grag-intelligence-v1.0.0.tar.gz.sha256` from the directory containing both release files.
+- For a Docker Compose deployment, copy `.env.example` to `.env`, configure every required secret and service URL, then run `bash scripts/install.sh`. The script validates Compose configuration and creates a PostgreSQL dump before starting the API, which applies pending Alembic migrations.
+- Keep release archives and database backups outside the application container and maintain an independent off-site backup.
+
 ## Release checks
 
 Before production, run the migration on a verified backup, validate Supabase signup/confirmation/login/invitation, test two organisations with deliberately overlapping document and entity names, verify PostgreSQL/Neo4j/storage isolation, test worker retries and deletion, inspect CI results, configure TLS/CORS/secrets, and perform restore drills. The tenancy migration must not be applied until the complete application batch and tests have been reviewed. A successful frontend build alone does not establish production readiness.
