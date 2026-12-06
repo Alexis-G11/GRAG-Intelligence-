@@ -27,7 +27,8 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 ## Hosted deployment
 
 ### Supabase
-- Create a Supabase project.
+- Create a Supabase project and enable email/password authentication with email confirmation.
+- Set the Supabase Auth Site URL and allowed redirect URLs to the exact deployed frontend origin (and the local Vite origin for development).
 - Copy the PostgreSQL connection string and set it as `DATABASE_URL` on both Render services.
 - Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` on both Render services. Configure `PLATFORM_SUPER_ADMIN_EMAIL` to the verified email reserved for the platform owner.
 - Create a private Storage bucket named `grag-documents`, or allow the API startup routine to create it using the service-role key.
@@ -37,7 +38,7 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 Create an API web service and a separate Celery worker from `apps/api`. Both require the same database, Neo4j, Redis, Supabase Storage, JWT and AI environment variables. Run `alembic upgrade head` as the API's pre-deploy or startup migration step. Start the API with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Start the worker with the repository's Celery application command.
 
 ### Vercel
-Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set the frontend API base URL to the deployed Render API URL and configure the production frontend origin in the API's `WEB_ORIGIN`.
+Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set `VITE_API_URL` to the deployed Render API URL, `VITE_SUPABASE_URL` to the Supabase project URL, and `VITE_SUPABASE_ANON_KEY` to the Supabase publishable/anon key. Configure the production frontend origin in the API's `WEB_ORIGIN`. The service-role key must never be added to Vercel.
 
 
 ## Authentication and account access
