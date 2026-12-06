@@ -110,13 +110,13 @@ def create_organisation(payload: OrganisationCreate, user: CurrentUser, db: DbSe
 @router.get("/members")
 def list_members(
     db: DbSession,
-    context: Annotated[object, Depends(require_roles("administrator", "manager"))],
+    context: CurrentOrganisation,
+    _admin: Annotated[User, Depends(require_roles("administrator", "manager"))],
 ):
-    org_id = context.id
     rows = db.execute(
         select(User, OrganisationMembership.role, OrganisationMembership.status)
         .join(OrganisationMembership, OrganisationMembership.user_id == User.id)
-        .where(OrganisationMembership.organisation_id == org_id)
+        .where(OrganisationMembership.organisation_id == context.id)
         .order_by(User.full_name)
     ).all()
     return [
