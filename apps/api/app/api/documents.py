@@ -135,7 +135,7 @@ async def upload_document(
     try:
         document = _save_one(db, file, content, collection_id, user, context.id)
         try:
-            ingest_document.delay(str(document.id))
+            ingest_document.delay(str(document.id), str(context.id))
         except Exception:
             logger.exception("Could not schedule document ingestion for document %s", document.id)
             document.status = "queued"
