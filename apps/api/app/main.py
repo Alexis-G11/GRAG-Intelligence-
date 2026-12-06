@@ -12,13 +12,14 @@ from app.api.health import router as health_router
 from app.api.ingestion import router as ingestion_router
 from app.api.organisations import router as organisations_router
 from app.api.platform import router as platform_router
-from app.core.config import settings
+from app.core.config import settings, validate_runtime_configuration
 from app.services.bootstrap import ensure_bootstrap_admin
 from app.services.storage import ensure_bucket
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    validate_runtime_configuration()
     # Verify object storage before accepting uploads.
     ensure_bucket()
 
