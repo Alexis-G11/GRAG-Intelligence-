@@ -1,4 +1,3 @@
-
 import logging
 from datetime import datetime
 from typing import Annotated
@@ -8,7 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUser, DbSession, require_roles
+from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.models import User
 from app.services.documents import (
     create_document,
@@ -60,41 +59,15 @@ def _validate_upload(file: UploadFile, content: bytes) -> str:
     content_type = file.content_type or "application/octet-stream"
     suffix = (file.filename or "").lower().rsplit(".", 1)[-1]
 
-    allowed_extensions = {
-        "pdf",
-        "docx",
-        "txt",
-        "md",
-        "html",
-        "htm",
-        "csv",
-        "xlsx",
-    }
-
+    allowed_extensions = {"pdf", "docx", "txt", "md", "html", "htm", "csv", "xlsx"}
     if suffix not in allowed_extensions:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported file extension: {file.filename}",
-        )
-
+        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {file.filename}")
     if content_type not in ALLOWED_TYPES and content_type != "application/octet-stream":
-        raise HTTPException(
-            status_code=415,
-            detail=f"Unsupported file type: {file.filename}",
-        )
-
+        raise HTTPException(status_code=415, detail=f"Unsupported file type: {file.filename}")
     if not content:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Empty file: {file.filename}",
-        )
-
+        raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail=f"File exceeds 30 MB: {file.filename}",
-        )
-
+        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {file.filename}")
     return content_type
 
 
@@ -104,18 +77,19 @@ def _save_one(
     content: bytes,
     collection_id: UUID | None,
     user: User,
+    organisation_id: UUID,
 ):
     content_type = _validate_upload(file, content)
     key = None
-
     try:
         key, checksum = store_upload(
+            organisation_id,
             file.filename or "document",
             content,
         )
-
         return create_document(
             db,
+            organisation_id=organisation_id,
             filename=file.filename or "document",
             content_type=content_type,
             storage_key=key,
@@ -124,17 +98,12 @@ def _save_one(
             collection_id=collection_id,
             uploaded_by=user.id,
         )
-
     except Exception:
         if key:
             try:
                 delete_object(key)
             except Exception:
-                logger.exception(
-                    "Failed to clean up uploaded file after document creation failed: %s",
-                    key,
-                )
-
+                logger.exception("Failed to clean up uploaded file after document creation failed: %s", key)
         raise
 
 
@@ -142,189 +111,98 @@ def _save_one(
 def documents_list(
     db: DbSession,
     _user: CurrentUser,
+    context: CurrentOrganisation,
     limit: int = 50,
     offset: int = 0,
 ):
     return list_documents(
         db,
+        context.id,
         min(max(limit, 1), 100),
         max(offset, 0),
     )
 
 
-@router.post(
-    "/upload",
-    response_model=DocumentOut,
-    status_code=status.HTTP_201_CREATED,
-)
+@router.post("/upload", response_model=DocumentOut, status_code=status.HTTP_201_CREATED)
 async def upload_document(
     db: DbSession,
-    user: Annotated[
-        User,
-        Depends(require_roles("administrator", "manager", "analyst")),
-    ],
+    user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))],
+    context: CurrentOrganisation,
     file: Annotated[UploadFile, File()],
     collection_id: Annotated[UUID | None, Form()] = None,
 ):
     content = await file.read(MAX_FILE_SIZE + 1)
-
     try:
-        document = _save_one(
-            db,
-            file,
-            content,
-            collection_id,
-            user,
-        )
-
+        document = _save_one(db, file, content, collection_id, user, context.id)
         try:
             ingest_document.delay(str(document.id))
-
         except Exception:
-            logger.exception(
-                "Could not schedule document ingestion for document %s",
-                document.id,
-            )
+            logger.exception("Could not schedule document ingestion for document %s", document.id)
             document.status = "queued"
             db.commit()
-
         return document
-
     except HTTPException:
         raise
-
     except ValueError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail=str(exc),
-        ) from exc
-
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception(
-            "Document upload failed for file %s",
-            file.filename,
-        )
+        logger.exception("Document upload failed for file %s", file.filename)
         raise HTTPException(
             status_code=503,
             detail="Document storage or database is unavailable",
         ) from exc
 
 
-@router.post(
-    "/bulk-upload",
-    response_model=list[BulkUploadItem],
-    status_code=207,
-)
+@router.post("/bulk-upload", response_model=list[BulkUploadItem], status_code=207)
 async def bulk_upload(
     db: DbSession,
-    user: Annotated[
-        User,
-        Depends(require_roles("administrator", "manager", "analyst")),
-    ],
+    user: Annotated[User, Depends(require_roles("administrator", "manager", "analyst"))],
+    context: CurrentOrganisation,
     files: Annotated[list[UploadFile], File()],
     collection_id: Annotated[UUID | None, Form()] = None,
 ):
     if not files:
-        raise HTTPException(
-            status_code=400,
-            detail="Select at least one file",
-        )
-
+        raise HTTPException(status_code=400, detail="Select at least one file")
     if len(files) > 50:
-        raise HTTPException(
-            status_code=413,
-            detail="Maximum 50 files per batch",
-        )
+        raise HTTPException(status_code=413, detail="Maximum 50 files per batch")
 
     results = []
-
     for file in files:
         content = await file.read(MAX_FILE_SIZE + 1)
-
         try:
-            document = _save_one(
-                db,
-                file,
-                content,
-                collection_id,
-                user,
-            )
-
+            document = _save_one(db, file, content, collection_id, user, context.id)
             try:
                 ingest_document.delay(str(document.id))
-
             except Exception:
-                logger.exception(
-                    "Could not schedule document ingestion for document %s",
-                    document.id,
-                )
+                logger.exception("Could not schedule document ingestion for document %s", document.id)
                 document.status = "queued"
                 db.commit()
-
-            results.append(
-                BulkUploadItem(
-                    filename=file.filename or "document",
-                    document=document,
-                )
-            )
-
+            results.append(BulkUploadItem(filename=file.filename or "document", document=document))
         except HTTPException as exc:
-            results.append(
-                BulkUploadItem(
-                    filename=file.filename or "document",
-                    error=str(exc.detail),
-                )
-            )
-
+            results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
         except ValueError as exc:
-            results.append(
-                BulkUploadItem(
-                    filename=file.filename or "document",
-                    error=str(exc),
-                )
-            )
-
+            results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc)))
         except Exception:
-            logger.exception(
-                "Bulk upload failed for file %s",
-                file.filename or "document",
-            )
-            results.append(
-                BulkUploadItem(
-                    filename=file.filename or "document",
-                    error="Storage or database error",
-                )
-            )
-
+            logger.exception("Bulk upload failed for file %s", file.filename or "document")
+            results.append(BulkUploadItem(filename=file.filename or "document", error="Storage or database error"))
     return results
 
 
-@router.delete(
-    "/{document_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
+@router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_document(
     document_id: UUID,
     db: DbSession,
-    _user: Annotated[
-        User,
-        Depends(require_roles("administrator", "manager")),
-    ],
+    context: CurrentOrganisation,
+    _user: Annotated[User, Depends(require_roles("administrator", "manager"))],
 ):
-    document = get_document(db, document_id)
-
+    document = get_document(db, context.id, document_id)
     if document is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Document not found",
-        )
+        raise HTTPException(status_code=404, detail="Document not found")
 
     key = document.storage_key
     text_key = document.extracted_text_key
-
     try:
         delete_document_graph(str(document.id))
-
     except Exception as exc:
         raise HTTPException(
             status_code=503,
@@ -332,16 +210,12 @@ def remove_document(
         ) from exc
 
     delete_document_record(db, document)
-
     try:
         delete_object(key)
-
         if text_key:
             delete_object(text_key)
-
     except Exception:
         logger.exception(
-            "Failed to remove stored files for document %s. "
-            "Orphaned objects may require cleanup.",
+            "Failed to remove stored files for document %s. Orphaned objects may require cleanup.",
             document_id,
         )
