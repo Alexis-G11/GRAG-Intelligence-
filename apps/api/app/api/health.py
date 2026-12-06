@@ -59,6 +59,20 @@ def ready():
     except (Neo4jError, OSError, ValueError):
         dependencies["neo4j"] = "error"
 
+    # Supabase Auth
+    try:
+        if not settings.supabase_url or not settings.supabase_anon_key:
+            raise ValueError("Supabase Auth configuration is missing")
+        response = httpx.get(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/settings",
+            headers={"apikey": settings.supabase_anon_key},
+            timeout=4.0,
+        )
+        response.raise_for_status()
+        dependencies["supabase_auth"] = "ok"
+    except (httpx.HTTPError, ValueError):
+        dependencies["supabase_auth"] = "error"
+
     # Supabase Storage
     try:
         client = _client()
