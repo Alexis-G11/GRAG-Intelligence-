@@ -6,9 +6,9 @@ const API = import.meta.env.VITE_API_URL ?? "";
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
 type Role = "administrator" | "manager" | "analyst" | "viewer";
-type User = { id: string; email: string; full_name: string; role: Role; is_active: boolean; email_verified: boolean };
+type User = { id: string; email: string; full_name: string; role: Role; platform_role?: string; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
-type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings";
+type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings" | "Platform Admin";
 type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
 type Organisation = { id: string; name: string; slug: string; status: string; role: Role };
 const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
@@ -16,6 +16,7 @@ const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { name: "Search", icon: FileSearch, group: "WORKSPACE" }, { name: "AI Assistant", icon: Sparkles, group: "INTELLIGENCE" },
   { name: "Knowledge Graph", icon: GitBranch, group: "INTELLIGENCE" }, { name: "Activity", icon: Activity, group: "ADMINISTRATION" },
   { name: "Users & Access", icon: Users, group: "ADMINISTRATION" }, { name: "Settings", icon: Settings, group: "ADMINISTRATION" },
+  { name: "Platform Admin", icon: ShieldCheck, group: "PLATFORM" },
 ];
 
 async function request(path: string, token: string, init: RequestInit = {}) {
@@ -150,9 +151,9 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand"><div className="brand-icon"><Boxes size={22} /></div><div><b>GRAG</b><small>INTELLIGENCE</small></div></div>
         <div className="workspace"><span>W</span><div><b>Workspace</b><small>Private deployment</small></div><ChevronDown size={15} /></div>
-        {["WORKSPACE", "INTELLIGENCE", "ADMINISTRATION"].map((group) => (
+        {["WORKSPACE", "INTELLIGENCE", "ADMINISTRATION", "PLATFORM"].map((group) => (
           <section className="nav-group" key={group}><label>{group}</label>
-            {pages.filter((item) => item.group === group && (item.name !== "Users & Access" || session.user.role === "administrator") && (item.name !== "Settings" || canManage)).map(({ name, icon: Icon }) => (
+            {pages.filter((item) => item.group === group && (item.name !== "Users & Access" || session.user.role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin")).map(({ name, icon: Icon }) => (
               <button key={name} className={page === name ? "nav active" : "nav"} onClick={() => { setPage(name); setError(""); setNotice(""); }}><Icon size={17} />{name}</button>
             ))}
           </section>
@@ -172,6 +173,7 @@ export default function App() {
           {page === "Users & Access" && session.user.role === "administrator" && <UsersPanel token={session.access_token} onError={setError} />}
           {page === "Activity" && <Jobs token={session.access_token} onError={setError} />}
           {page === "Settings" && <SettingsPanel user={session.user} />}
+          {page === "Platform Admin" && session.user.platform_role === "super_admin" && <PlatformPanel token={session.access_token} onError={setError} />}
           <footer>GRAG Intelligence · Private by design · Connected knowledge</footer>
         </div>
       </main>
@@ -351,4 +353,21 @@ function UsersPanel({token,onError}:{token:string;onError:(v:string)=>void}){
 }
 
 function Jobs({token,onError}:{token:string;onError:(v:string)=>void}){const [jobs,setJobs]=useState<any[]>([]);useEffect(()=>{request("/ingestion/jobs",token).then(setJobs).catch(e=>onError(e.message));},[token]);return <><div className="eyebrow">PROCESSING</div><h1>Activity</h1><p className="intro">Monitor document ingestion jobs and processing failures.</p><div className="panel">{jobs.length===0?<p className="muted">No ingestion activity yet.</p>:jobs.map(job=><div className="job-row" key={job.id}><div><b>{job.stage}</b><small>{job.document_id} · {new Date(job.created_at).toLocaleString()}</small>{job.error_message&&<p className="error-text">{job.error_message}</p>}</div><span className={"pill "+job.stage}>{job.attempts} attempts</span></div>)}</div></>;}
+function PlatformPanel({token,onError}:{token:string;onError:(v:string)=>void}){
+ const [overview,setOverview]=useState<any>(null);
+ const [organisations,setOrganisations]=useState<any[]>([]);
+ async function load(){
+   try{
+     const [stats,items]=await Promise.all([request("/platform/overview",token),request("/platform/organisations",token)]);
+     setOverview(stats);setOrganisations(items);
+   }catch(e){onError((e as Error).message);}
+ }
+ useEffect(()=>{load();},[token]);
+ async function setStatus(id:string,status:string){
+   try{await request("/platform/organisations/"+id+"/status",token,{method:"PATCH",body:JSON.stringify({status})});await load();}
+   catch(e){onError((e as Error).message);}
+ }
+ return <><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Platform administration</h1><p className="intro">Manage organisations across the GRAG Intelligence platform. This area is separate from organisation workspaces.</p>{overview&&<div className="stats"><div className="stat"><div>Organisations<Boxes/></div><strong>{overview.organisations}</strong></div><div className="stat"><div>Users<Users/></div><strong>{overview.users}</strong></div><div className="stat"><div>Memberships<ShieldCheck/></div><strong>{overview.memberships}</strong></div><div className="stat"><div>Active workspaces<Activity/></div><strong>{overview.active_organisations}</strong></div></div>}<div className="panel"><div className="table-head"><h3>All organisations</h3><button className="secondary" onClick={load}>Refresh</button></div>{organisations.map(org=><div className="user-row" key={org.id}><div><b>{org.name}</b><small>{org.slug} · Owner: {org.created_by_email??"Unknown"}</small></div><span className={"pill "+org.status}>{org.status}</span><button className="danger-link" onClick={()=>setStatus(org.id,org.status==="active"?"suspended":"active")}>{org.status==="active"?"Suspend":"Reactivate"}</button></div>)}</div></>;
+}
+
 function SettingsPanel({user}:{user:User}){return <><div className="eyebrow">SYSTEM CONFIGURATION</div><h1>Settings</h1><p className="intro">Deployment settings are managed by the server operator.</p><div className="panel"><h3>Signed-in account</h3><p>{user.full_name} · {user.email}</p><p className="muted">Role: {user.role}</p><p className="muted">AI provider keys, database credentials and storage secrets are configured on the backend and are never exposed in this browser.</p></div></>;}
