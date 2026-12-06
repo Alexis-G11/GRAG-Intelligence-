@@ -120,6 +120,31 @@ def upgrade() -> None:
         "uq_collections_organisation_name", "collections", ["organisation_id", "name"]
     )
 
+    # Enforce tenant boundaries in PostgreSQL as a second line of defence.
+    tenant_setting = "NULLIF(current_setting('app.current_organisation_id', true), '')::uuid"
+    for table in ("collections", "documents", "ingestion_jobs"):
+        op.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+        op.execute(sa.text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
+        op.execute(
+            sa.text(
+                f"CREATE POLICY {table}_tenant_isolation ON {table} "
+                f"USING (organisation_id = {tenant_setting}) "
+                f"WITH CHECK (organisation_id = {tenant_setting})"
+            )
+        )
+
+    op.execute(sa.text("ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY"))
+    op.execute(sa.text("ALTER TABLE document_chunks FORCE ROW LEVEL SECURITY"))
+    op.execute(
+        sa.text(
+            "CREATE POLICY document_chunks_tenant_isolation ON document_chunks "
+            "USING (EXISTS (SELECT 1 FROM documents d "
+            f"WHERE d.id = document_chunks.document_id AND d.organisation_id = {tenant_setting})) "
+            "WITH CHECK (EXISTS (SELECT 1 FROM documents d "
+            f"WHERE d.id = document_chunks.document_id AND d.organisation_id = {tenant_setting}))"
+        )
+    )
+
 
 def downgrade() -> None:
     # A downgrade to global collection-name uniqueness may be impossible after
