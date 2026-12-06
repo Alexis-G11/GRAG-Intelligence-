@@ -66,7 +66,7 @@ See `.env.example`. Production secrets must be set in the hosting providers' sec
 
 ## Release checks
 
-Before production, run the migration on a verified backup, validate Supabase signup/confirmation/login/invitation, test two organisations with deliberately overlapping document and entity names, verify PostgreSQL/Neo4j/storage isolation, test worker retries and deletion, inspect CI results, configure TLS/CORS/secrets, and perform restore drills. The tenancy migration must not be applied until the complete application batch and tests have been reviewed. A successful frontend build alone does not establish production readiness.
+Before production, pause the Celery worker and drain or discard old queued ingestion tasks before applying the tenancy migration. Run the migration on a verified backup, then use **Reindex workspace** once per legacy organisation so existing Neo4j documents and chunks receive tenant labels. Validate Supabase signup/confirmation/login/invitation, test two organisations with deliberately overlapping document and entity names, verify PostgreSQL/Neo4j/storage isolation, test worker retries and deletion, inspect CI results, configure TLS/CORS/secrets, and perform restore drills. The tenancy migration must not be applied until the complete application batch and tests have been reviewed. A successful frontend build alone does not establish production readiness.
 
 ## Security
 
