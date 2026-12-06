@@ -1,16 +1,21 @@
 import re
+import secrets
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
+from app.core.config import settings
+from app.core.security import hash_password
 from app.models import Organisation, OrganisationMembership, User
 
 router = APIRouter(prefix="/organisations", tags=["organisations"])
+ALLOWED_MEMBER_ROLES = {"manager", "analyst", "viewer"}
 
 
 class OrganisationOut(BaseModel):
@@ -24,6 +29,16 @@ class OrganisationOut(BaseModel):
 
 class OrganisationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=160)
+
+
+class MemberInvite(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=160)
+    role: str = Field(default="viewer")
+
+
+class MemberRoleUpdate(BaseModel):
+    role: str
 
 
 def _slugify(value: str) -> str:
@@ -47,25 +62,17 @@ def list_my_organisations(user: CurrentUser, db: DbSession):
     ).all()
     return [
         OrganisationOut(
-            id=organisation.id,
-            name=organisation.name,
-            slug=organisation.slug,
-            status=organisation.status,
-            role=role,
+            id=org.id, name=org.name, slug=org.slug, status=org.status, role=role
         )
-        for organisation, role in rows
+        for org, role in rows
     ]
 
 
 @router.get("/current", response_model=OrganisationOut)
 def current_organisation(context: CurrentOrganisation):
-    organisation = context.organisation
+    org = context.organisation
     return OrganisationOut(
-        id=organisation.id,
-        name=organisation.name,
-        slug=organisation.slug,
-        status=organisation.status,
-        role=context.role,
+        id=org.id, name=org.name, slug=org.slug, status=org.status, role=context.role
     )
 
 
@@ -80,7 +87,6 @@ def create_organisation(payload: OrganisationCreate, user: CurrentUser, db: DbSe
     while db.scalar(select(Organisation.id).where(Organisation.slug == slug)) is not None:
         slug = f"{base_slug[:75]}-{suffix}"
         suffix += 1
-
     organisation = Organisation(name=name, slug=slug, created_by=user.id, status="active")
     db.add(organisation)
     db.flush()
@@ -129,3 +135,129 @@ def list_members(
         }
         for user, role, membership_status in rows
     ]
+
+
+@router.post("/members/invite", status_code=202)
+def invite_member(
+    payload: MemberInvite,
+    db: DbSession,
+    context: CurrentOrganisation,
+    _admin: Annotated[User, Depends(require_roles("administrator"))],
+):
+    if payload.role not in ALLOWED_MEMBER_ROLES:
+        raise HTTPException(status_code=422, detail="Choose manager, analyst, or viewer")
+    if not settings.supabase_url or not settings.supabase_service_role_key:
+        raise HTTPException(status_code=503, detail="Supabase invitations are not configured")
+    email = str(payload.email).lower()
+    existing = db.scalar(select(User).where(User.email == email))
+    if existing is not None:
+        membership = db.scalar(
+            select(OrganisationMembership).where(
+                OrganisationMembership.organisation_id == context.id,
+                OrganisationMembership.user_id == existing.id,
+            )
+        )
+        if membership is not None:
+            raise HTTPException(status_code=409, detail="This person is already a member")
+        raise HTTPException(
+            status_code=409,
+            detail="This email already has an account. Ask the user to sign in and request workspace access.",
+        )
+    try:
+        response = httpx.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/invite",
+            headers={
+                "apikey": settings.supabase_service_role_key,
+                "Authorization": f"Bearer {settings.supabase_service_role_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "email": email,
+                "data": {"full_name": payload.full_name.strip()},
+            },
+            timeout=12.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Supabase invitation service is unavailable") from exc
+    if response.status_code not in (200, 201):
+        raise HTTPException(status_code=502, detail="Supabase could not send the invitation")
+    try:
+        identity = response.json()
+        supabase_id = UUID(identity["id"])
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(status_code=502, detail="Supabase returned an invalid invitation response")
+
+    user = User(
+        email=email,
+        full_name=payload.full_name.strip(),
+        password_hash=hash_password(secrets.token_urlsafe(48)),
+        role="viewer",
+        platform_role="user",
+        supabase_user_id=supabase_id,
+        is_active=True,
+        email_verified=False,
+    )
+    db.add(user)
+    try:
+        db.flush()
+        db.add(
+            OrganisationMembership(
+                organisation_id=context.id,
+                user_id=user.id,
+                role=payload.role,
+                status="invited",
+            )
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Invitation could not be saved") from exc
+    return {"message": "Invitation sent", "email": email, "role": payload.role}
+
+
+@router.patch("/members/{user_id}/role")
+def update_member_role(
+    user_id: UUID,
+    payload: MemberRoleUpdate,
+    db: DbSession,
+    context: CurrentOrganisation,
+    admin: Annotated[User, Depends(require_roles("administrator"))],
+):
+    if payload.role not in ALLOWED_MEMBER_ROLES | {"administrator"}:
+        raise HTTPException(status_code=422, detail="Invalid organisation role")
+    membership = db.scalar(
+        select(OrganisationMembership).where(
+            OrganisationMembership.organisation_id == context.id,
+            OrganisationMembership.user_id == user_id,
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Organisation member not found")
+    if user_id == admin.id and payload.role != "administrator":
+        raise HTTPException(status_code=409, detail="You cannot remove your own administrator role")
+    membership.role = payload.role
+    db.commit()
+    return {"user_id": str(user_id), "role": membership.role, "status": membership.status}
+
+
+@router.patch("/members/{user_id}/status")
+def update_member_status(
+    user_id: UUID,
+    active: bool,
+    db: DbSession,
+    context: CurrentOrganisation,
+    admin: Annotated[User, Depends(require_roles("administrator"))],
+):
+    if user_id == admin.id and not active:
+        raise HTTPException(status_code=409, detail="You cannot suspend your own membership")
+    membership = db.scalar(
+        select(OrganisationMembership).where(
+            OrganisationMembership.organisation_id == context.id,
+            OrganisationMembership.user_id == user_id,
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Organisation member not found")
+    membership.status = "active" if active else "suspended"
+    db.commit()
+    return {"user_id": str(user_id), "status": membership.status}
