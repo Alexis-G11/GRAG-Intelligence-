@@ -14,20 +14,14 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY wheelhouse /wheelhouse
+COPY pyproject.toml ./
+COPY app ./app
+COPY migrations ./migrations
+COPY alembic.ini ./alembic.ini
 
-RUN python -m pip install \
-    --no-index \
-    --find-links=/wheelhouse \
-    setuptools wheel \
-    && python -m pip install \
-    --no-index \
-    --find-links=/wheelhouse \
-    grag-intelligence-api
+RUN python -m pip install --no-cache-dir .
 
-COPY --chown=app:app app ./app
-COPY --chown=app:app migrations ./migrations
-COPY --chown=app:app alembic.ini ./alembic.ini
+RUN chown -R app:app /app
 
 USER app
 
