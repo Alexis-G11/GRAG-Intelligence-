@@ -41,7 +41,7 @@ def upsert_document_chunks(organisation_id: UUID, document: dict, chunks: list[d
             "SET d.organisation_id=$organisation_id, d.filename=$filename, d.checksum=$checksum "
             "WITH d UNWIND $chunks AS item "
             "MERGE (c:Chunk {id:item.id}) "
-            "SET c.organisation_id=$organisation_id, c.ordinal=item.ordinal, "
+            "SET c.organisation_id=$organisation_id, c.document_id=$id, c.ordinal=item.ordinal, "
             "c.page_number=item.page_number, c.content=item.content, c.embedding=item.embedding "
             "MERGE (d)-[:HAS_CHUNK]->(c)",
             organisation_id=tenant_id,
@@ -86,7 +86,8 @@ def upsert_extracted_knowledge(
                 "MATCH (a:Entity {key:$source_key, organisation_id:$organisation_id}), "
                 "(b:Entity {key:$target_key, organisation_id:$organisation_id}) "
                 "MERGE (a)-[r:RELATED_TO {kind:$kind, source_document:$document_id, "
-                "source_chunk:$chunk_id}]->(b) SET r.description=$description",
+                "source_chunk:$chunk_id, organisation_id:$organisation_id}]->(b) "
+                "SET r.description=$description",
                 organisation_id=tenant_id,
                 source_key=relation["source_key"],
                 target_key=relation["target_key"],
@@ -98,22 +99,46 @@ def upsert_extracted_knowledge(
 
 
 def delete_document_graph(organisation_id: UUID, document_id: str) -> None:
+    """Delete one organisation's graph data without touching other tenants."""
+    tenant_id = str(organisation_id)
     with get_driver() as driver:
+        # Relationship edges are stored between shared entity nodes, so remove
+        # only edges whose source document and both endpoint tenants match.
         driver.execute_query(
-            "MATCH (d:Document {id:$id, organisation_id:$organisation_id}) "
-            "OPTIONAL MATCH (d)-[:HAS_CHUNK]->(c:Chunk) "
-            "WITH d, collect(c) AS chunks "
-            "FOREACH (chunk IN chunks | DETACH DELETE chunk) "
+            "MATCH (a:Entity)-[r:RELATED_TO {source_document:$document_id}]->(b:Entity) "
+            "WHERE a.organisation_id=$organisation_id AND b.organisation_id=$organisation_id "
+            "DELETE r",
+            document_id=document_id,
+            organisation_id=tenant_id,
+        )
+        driver.execute_query(
+            "MATCH (d:Document {id:$document_id, organisation_id:$organisation_id})"
+            "-[:HAS_CHUNK]->(c:Chunk) DETACH DELETE c",
+            document_id=document_id,
+            organisation_id=tenant_id,
+        )
+        driver.execute_query(
+            "MATCH (d:Document {id:$document_id, organisation_id:$organisation_id}) "
             "DETACH DELETE d",
-            id=document_id,
-            organisation_id=str(organisation_id),
+            document_id=document_id,
+            organisation_id=tenant_id,
+        )
+        # Remove legacy orphan chunks, but strictly within the active tenant.
+        driver.execute_query(
+            "MATCH (c:Chunk {organisation_id:$organisation_id}) "
+            "WHERE NOT EXISTS { MATCH (:Document {organisation_id:$organisation_id})"
+            "-[:HAS_CHUNK]->(c) } DETACH DELETE c",
+            organisation_id=tenant_id,
         )
         driver.execute_query(
             "MATCH (e:Entity {organisation_id:$organisation_id}) "
-            "WHERE NOT (e)<-[:MENTIONS]-(:Chunk) "
-            "AND NOT (e)<-[:CONTAINS_ENTITY]-(:Document) "
+            "WHERE NOT EXISTS { MATCH (:Chunk {organisation_id:$organisation_id})"
+            "-[:MENTIONS]->(e) } "
+            "AND NOT EXISTS { MATCH (:Document {organisation_id:$organisation_id})"
+            "-[:CONTAINS_ENTITY]->(e) } "
+            "AND NOT EXISTS { MATCH (e)-[:RELATED_TO]-() } "
             "DETACH DELETE e",
-            organisation_id=str(organisation_id),
+            organisation_id=tenant_id,
         )
 
 
