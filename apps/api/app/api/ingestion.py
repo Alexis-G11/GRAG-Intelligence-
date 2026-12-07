@@ -26,6 +26,16 @@ def retry_ingestion(
     )
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    document.status = "queued"
+    document.processing_error = None
+    job = IngestionJob(
+        organisation_id=context.id,
+        document_id=document.id,
+        stage="queued",
+    )
+    db.add(job)
+    db.commit()
+
     task_id = enqueue_document_ingestion(db, document, context.id)
     if task_id is None:
         raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE_MESSAGE)
