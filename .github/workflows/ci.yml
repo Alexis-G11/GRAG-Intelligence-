@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, foundation/local-deployment, feature/supabase-multitenancy]
+    branches: [main, foundation/local-deployment, 'engineering/**', feature/supabase-multitenancy]
   pull_request:
     branches: [main, feature/supabase-multitenancy]
 jobs:
