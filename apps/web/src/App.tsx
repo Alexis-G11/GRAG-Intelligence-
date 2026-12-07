@@ -9,7 +9,7 @@ type Role = "administrator" | "manager" | "analyst" | "viewer";
 type User = { id: string; email: string; full_name: string; role: Role; platform_role?: string; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string };
 type Page = "Overview" | "Documents" | "Search" | "AI Assistant" | "Knowledge Graph" | "Activity" | "Users & Access" | "Settings" | "Platform Admin";
-type Session = { access_token: string; refresh_token: string; expires_in: number; user: User };
+type Session = { access_token: string; expires_in: number; user: User };
 type Organisation = { id: string; name: string; slug: string; status: string; role: Role };
 const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { name: "Overview", icon: LayoutDashboard, group: "WORKSPACE" }, { name: "Documents", icon: Files, group: "WORKSPACE" },
@@ -19,29 +19,42 @@ const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { name: "Platform Admin", icon: ShieldCheck, group: "PLATFORM" },
 ];
 
+async function establishSession(accessToken: string, refreshToken: string): Promise<User> {
+  const response = await fetch(API + "/api/v1/auth/session", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken, "X-GRAG-Session": "1" },
+    body: JSON.stringify({ refresh_token: refreshToken }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.detail ?? "Could not establish a secure session.");
+  return data.user as User;
+}
+
 async function request(path: string, token: string, init: RequestInit = {}) {
   const send = (accessToken: string) => fetch(API + "/api/v1" + path, {
     ...init,
+    credentials: "include",
     headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + accessToken, ...(sessionStorage.getItem("grag-organisation-id") ? { "X-Organisation-ID": sessionStorage.getItem("grag-organisation-id")! } : {}), ...init.headers },
   });
   let response = await send(token);
-  if (response.status === 401 && SUPABASE_URL && SUPABASE_ANON_KEY) {
+  if (response.status === 401) {
     try {
-      const saved = sessionStorage.getItem("grag-session");
-      const current = saved ? JSON.parse(saved) as Session : null;
-      if (current?.refresh_token) {
-        const refreshed = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
-          body: JSON.stringify({ refresh_token: current.refresh_token }),
-        });
-        const next = await refreshed.json();
-        if (refreshed.ok) {
-          const updated = { ...current, access_token: next.access_token, refresh_token: next.refresh_token, expires_in: next.expires_in };
+      const refreshed = await fetch(API + "/api/v1/auth/session/refresh", {
+        method: "POST",
+        credentials: "include",
+        headers: { "X-GRAG-Session": "1" },
+      });
+      const next = await refreshed.json().catch(() => ({}));
+      if (refreshed.ok && next.access_token) {
+        const saved = sessionStorage.getItem("grag-session");
+        const current = saved ? JSON.parse(saved) as Session : null;
+        if (current) {
+          const updated = { ...current, access_token: next.access_token, expires_in: next.expires_in ?? 3600 };
           sessionStorage.setItem("grag-session", JSON.stringify(updated));
           window.dispatchEvent(new Event("grag-session-refresh"));
-          response = await send(updated.access_token);
         }
+        response = await send(next.access_token);
       }
     } catch { /* keep the original API response if refresh fails */ }
   }
@@ -55,7 +68,16 @@ async function request(path: string, token: string, init: RequestInit = {}) {
 export default function App() {
   const [session, setSession] = useState<Session | null>(() => {
     const raw = sessionStorage.getItem("grag-session");
-    return raw ? JSON.parse(raw) as Session : null;
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Session;
+      const safe = { access_token: parsed.access_token, expires_in: parsed.expires_in, user: parsed.user };
+      sessionStorage.setItem("grag-session", JSON.stringify(safe));
+      return safe;
+    } catch {
+      sessionStorage.removeItem("grag-session");
+      return null;
+    }
   });
   const [page, setPage] = useState<Page>("Overview");
   const [api, setApi] = useState("checking");
@@ -81,11 +103,9 @@ export default function App() {
       setRecoveryToken(accessToken);
       return;
     }
-    fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + accessToken } })
-      .then(async (response) => {
-        const user = await response.json();
-        if (!response.ok) throw new Error(user.detail ?? "Email confirmation failed.");
-        saveSession({ access_token: accessToken, refresh_token: refreshToken, expires_in: 3600, user });
+    establishSession(accessToken, refreshToken)
+      .then((user) => {
+        saveSession({ access_token: accessToken, expires_in: 3600, user });
         setAuthNotice("Email verified. Your account is ready.");
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Email confirmation failed."));
@@ -135,15 +155,17 @@ export default function App() {
   }, [session?.access_token]);
 
   function saveSession(next: Session) {
-    sessionStorage.setItem("grag-session", JSON.stringify(next));
-    setSession(next);
+    const safe = { access_token: next.access_token, expires_in: next.expires_in, user: next.user };
+    sessionStorage.setItem("grag-session", JSON.stringify(safe));
+    setSession(safe);
   }
   async function signOut() {
-    if (session && SUPABASE_URL && SUPABASE_ANON_KEY) {
+    if (session) {
       try {
-        await fetch(SUPABASE_URL + "/auth/v1/logout", {
+        await fetch(API + "/api/v1/auth/session/logout", {
           method: "POST",
-          headers: { apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + session.access_token },
+          credentials: "include",
+          headers: { Authorization: "Bearer " + session.access_token, "X-GRAG-Session": "1" },
         });
       } catch { /* local sign-out still proceeds */ }
     }
@@ -189,7 +211,8 @@ export default function App() {
         profile = await profileResponse.json();
       }
       if (!profileResponse.ok) throw new Error(profile.detail ?? "Could not load your account.");
-      saveSession({ access_token: data.access_token, refresh_token: data.refresh_token, expires_in: data.expires_in, user: profile });
+      const secureProfile = await establishSession(data.access_token, data.refresh_token);
+      saveSession({ access_token: data.access_token, expires_in: data.expires_in, user: secureProfile });
     } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
   }
 
