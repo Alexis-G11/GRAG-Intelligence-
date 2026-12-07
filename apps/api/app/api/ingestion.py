@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.models import Document, IngestionJob, User
-from app.workers.ingestion import ingest_document
+from app.services.ingestion_dispatch import QUEUE_UNAVAILABLE_MESSAGE, enqueue_document_ingestion
 
 router = APIRouter(prefix="/ingestion", tags=["ingestion"])
 
@@ -25,14 +25,10 @@ def retry_ingestion(
     job = IngestionJob(document_id=document.id, stage="queued")
     db.add(job)
     db.commit()
-    try:
-        task = ingest_document.delay(str(document.id))
-        return {"document_id": str(document.id), "task_id": task.id, "status": "queued"}
-    except Exception as exc:
-        job.stage = "queued"
-        job.error_message = "Worker queue unavailable; retry this job when the worker is online."
-        db.commit()
-        raise HTTPException(status_code=503, detail="Worker queue is unavailable; document remains queued.") from exc
+    task_id = enqueue_document_ingestion(db, document)
+    if task_id is None:
+        raise HTTPException(status_code=503, detail=QUEUE_UNAVAILABLE_MESSAGE)
+    return {"document_id": str(document.id), "task_id": task_id, "status": "queued"}
 
 
 @router.get("/jobs")
