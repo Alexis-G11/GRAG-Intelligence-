@@ -51,11 +51,19 @@ def test_document_graph_deletion_is_tenant_scoped(monkeypatch):
 
     graph.delete_document_graph(organisation_id, "document-123")
 
-    assert len(driver.calls) == 2
-    first_query, parameters = driver.calls[0]
-    assert "organisation_id:$organisation_id" in first_query
-    assert parameters == {
-        "id": "document-123",
-        "organisation_id": str(organisation_id),
-    }
-    assert "MATCH (e:Entity {organisation_id:$organisation_id})" in driver.calls[1][0]
+    assert len(driver.calls) == 5
+    for query, parameters in driver.calls:
+        assert "$organisation_id" in query
+        assert parameters["organisation_id"] == str(organisation_id)
+
+    relationship_query, relationship_parameters = driver.calls[0]
+    assert "RELATED_TO" in relationship_query
+    assert "source_document" in relationship_query
+    assert relationship_parameters["document_id"] == "document-123"
+
+    assert "HAS_CHUNK" in driver.calls[1][0]
+    assert "Document" in driver.calls[2][0]
+    assert "NOT EXISTS" in driver.calls[3][0]
+    assert "Chunk" in driver.calls[3][0]
+    assert "NOT EXISTS" in driver.calls[4][0]
+    assert "Entity" in driver.calls[4][0]
