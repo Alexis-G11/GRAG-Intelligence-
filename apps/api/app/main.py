@@ -53,7 +53,7 @@ app.add_middleware(
     allow_origins=[settings.web_origin],
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "X-Organisation-ID"],
+    allow_headers=["Authorization", "Content-Type", "X-Organisation-ID", "X-GRAG-Session"],
 )
 
 for router in (
