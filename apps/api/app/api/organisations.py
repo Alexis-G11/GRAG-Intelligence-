@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.core.config import settings
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import hash_password
 from app.db.session import set_current_organisation
 from app.models import AuditEvent, Organisation, OrganisationMembership, User
@@ -156,6 +157,12 @@ def invite_member(
     context: CurrentOrganisation,
     _admin: Annotated[User, Depends(require_roles("administrator"))],
 ):
+    enforce_rate_limit(
+        "organisation-invite",
+        f"{context.id}:{_admin.id}",
+        limit=20,
+        window_seconds=3600,
+    )
     if payload.role not in ALLOWED_MEMBER_ROLES:
         raise HTTPException(status_code=422, detail="Choose manager, analyst, or viewer")
     if not settings.supabase_url or not settings.supabase_service_role_key:
