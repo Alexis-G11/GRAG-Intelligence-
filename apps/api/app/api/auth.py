@@ -257,7 +257,9 @@ def link_legacy_account(
 
 
 class SupabaseSessionExchange(BaseModel):
-    refresh_token: str = Field(min_length=20, max_length=512)
+    # Supabase refresh tokens are short opaque strings (often about 12 characters).
+    # Supabase itself validates the token when it is exchanged.
+    refresh_token: str = Field(min_length=1, max_length=512)
 
 
 def _validate_session_origin(request: Request) -> None:
