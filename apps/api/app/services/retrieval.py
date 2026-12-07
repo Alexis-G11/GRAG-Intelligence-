@@ -1,3 +1,4 @@
+import logging
 import re
 from uuid import UUID
 
@@ -7,6 +8,8 @@ from app.db.session import SessionLocal, set_current_organisation
 from app.models import Document, DocumentChunk
 from app.services.graph import search_graph_chunks
 from app.services.llm import create_embeddings
+
+logger = logging.getLogger(__name__)
 
 _STOPWORDS = {
     "about", "after", "also", "been", "between", "could", "does", "from", "have", "into",
@@ -38,7 +41,12 @@ def hybrid_retrieve(
     limit: int = 8,
 ) -> list[dict]:
     vector = create_embeddings([query])[0]
-    graph_hits = search_graph_chunks(organisation_id, vector, limit)
+    try:
+        graph_hits = search_graph_chunks(organisation_id, vector, limit)
+    except Exception:
+        # Keep answering from the Postgres passages if the graph is unavailable.
+        logger.exception("Knowledge graph search failed; using keyword retrieval only")
+        graph_hits = []
     keywords = query_keywords(query)
     with SessionLocal() as db:
         set_current_organisation(db, organisation_id)

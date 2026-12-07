@@ -11,6 +11,29 @@ def get_driver():
     )
 
 
+def _reconcile_vector_index_dimensions(driver, dimensions: int) -> None:
+    """Rebuild the vector index when EMBEDDING_DIMENSIONS changed and nothing is indexed yet."""
+    records, _, _ = driver.execute_query(
+        "SHOW INDEXES YIELD name, options WHERE name = 'chunk_embedding' RETURN options"
+    )
+    if not records:
+        return
+    config = (records[0]["options"] or {}).get("indexConfig") or {}
+    current = config.get("vector.dimensions")
+    if current is None or int(current) == dimensions:
+        return
+    counted, _, _ = driver.execute_query(
+        "MATCH (c:Chunk) WHERE c.embedding IS NOT NULL RETURN count(c) AS total"
+    )
+    if counted and counted[0]["total"]:
+        raise RuntimeError(
+            f"The knowledge graph was indexed with {current}-dimension embeddings but "
+            f"EMBEDDING_DIMENSIONS is {dimensions}. Set EMBEDDING_DIMENSIONS back to {current}, "
+            "or reindex after clearing the graph."
+        )
+    driver.execute_query("DROP INDEX chunk_embedding IF EXISTS")
+
+
 def ensure_graph_schema() -> None:
     dimensions = int(settings.embedding_dimensions)
     if dimensions < 1 or dimensions > 65535:
@@ -25,6 +48,7 @@ def ensure_graph_schema() -> None:
         driver.execute_query(
             "CREATE CONSTRAINT entity_key IF NOT EXISTS FOR (e:Entity) REQUIRE e.key IS UNIQUE"
         )
+        _reconcile_vector_index_dimensions(driver, dimensions)
         driver.execute_query(
             "CREATE VECTOR INDEX chunk_embedding IF NOT EXISTS FOR (c:Chunk) ON (c.embedding) "
             "OPTIONS {indexConfig: {`vector.dimensions`: "
