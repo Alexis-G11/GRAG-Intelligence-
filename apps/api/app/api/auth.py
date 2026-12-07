@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.api.deps import CurrentUser, DbSession, require_roles
+from app.api.deps import CurrentUser, DbSession, _resolve_supabase_user
 from app.core.config import settings
 from app.core.rate_limit import apply_auth_rate_limit, enforce_rate_limit
 from app.core.security import (

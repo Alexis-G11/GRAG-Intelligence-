@@ -2,7 +2,7 @@
 import httpx
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
-from neo4j.exceptions import Neo4jError
+from neo4j.exceptions import DriverError, Neo4jError
 from postgrest.exceptions import APIError
 from redis import Redis
 from redis.exceptions import RedisError
@@ -56,7 +56,7 @@ def ready():
         with get_driver() as driver:
             driver.verify_connectivity()
         dependencies["neo4j"] = "ok"
-    except (Neo4jError, OSError, ValueError):
+    except (Neo4jError, DriverError, OSError, ValueError):
         dependencies["neo4j"] = "error"
 
     # Supabase Auth

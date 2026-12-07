@@ -1,4 +1,4 @@
-# GRAG Intelligence
+# GRAG
 
 A multi-tenant document-intelligence platform powered by graph-enhanced retrieval. Each organisation has an isolated workspace, membership roles, private document storage and organisation-scoped AI retrieval.
 
@@ -36,6 +36,8 @@ The API accepts PDF, DOCX, XLSX, TXT, Markdown, HTML, and CSV files. It does not
 Each file is capped by `MAX_UPLOAD_BYTES` (30 MiB by default). DOCX/XLSX archives are also bounded to 5,000 entries and 150 MiB expanded size to reduce archive-bomb risk. The private Supabase Storage bucket's file-size limit should be kept at least as high as `MAX_UPLOAD_BYTES`.
 
 ## Hosted deployment
+
+Step-by-step setup, including which key goes in which dashboard, is in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Render services are defined in `render.yaml`; Vercel settings are in `apps/web/vercel.json`.
 
 ### Supabase
 - Create a Supabase project and enable email/password authentication with email confirmation.

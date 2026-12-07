@@ -13,7 +13,7 @@ fi
 
 ROOT="$(git rev-parse --show-toplevel)"
 OUT="$ROOT/dist/releases"
-NAME="grag-intelligence-$VERSION"
+NAME="grag-$VERSION"
 mkdir -p "$OUT"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

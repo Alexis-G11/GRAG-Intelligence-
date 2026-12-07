@@ -1,3 +1,4 @@
+import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -19,7 +20,13 @@ from app.models import (  # noqa: F401
 )
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.database_url.replace("%", "%%"))
+# Migrations may run as the schema owner (MIGRATION_DATABASE_URL) while the app and
+# worker connect as a restricted role (DATABASE_URL) without SUPERUSER or BYPASSRLS.
+_migration_url = os.environ.get("MIGRATION_DATABASE_URL", "").strip() or settings.database_url
+for _prefix in ("postgres://", "postgresql://"):
+    if _migration_url.startswith(_prefix):
+        _migration_url = _migration_url.replace(_prefix, "postgresql+psycopg://", 1)
+config.set_main_option("sqlalchemy.url", _migration_url.replace("%", "%%"))
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
@@ -29,7 +36,7 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     context.configure(
-        url=settings.database_url,
+        url=_migration_url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},

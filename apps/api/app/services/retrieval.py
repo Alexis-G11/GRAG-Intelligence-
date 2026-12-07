@@ -1,11 +1,35 @@
+import re
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.db.session import SessionLocal, set_current_organisation
 from app.models import Document, DocumentChunk
 from app.services.graph import search_graph_chunks
 from app.services.llm import create_embeddings
+
+_STOPWORDS = {
+    "about", "after", "also", "been", "between", "could", "does", "from", "have", "into",
+    "only", "other", "over", "should", "that", "their", "there", "these", "they", "this",
+    "what", "when", "where", "which", "while", "with", "would", "your", "were", "will",
+}
+
+
+def query_keywords(query: str, max_terms: int = 6) -> list[str]:
+    """Pick distinctive words from a question for the keyword (lexical) search."""
+    words = re.findall(r"[\w][\w\-']{3,}", query.casefold())
+    seen: list[str] = []
+    for word in sorted(words, key=len, reverse=True):
+        if word not in _STOPWORDS and word not in seen:
+            seen.append(word)
+        if len(seen) >= max_terms:
+            break
+    return seen
+
+
+def _like_pattern(term: str) -> str:
+    escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
 
 
 def hybrid_retrieve(
@@ -15,17 +39,23 @@ def hybrid_retrieve(
 ) -> list[dict]:
     vector = create_embeddings([query])[0]
     graph_hits = search_graph_chunks(organisation_id, vector, limit)
+    keywords = query_keywords(query)
     with SessionLocal() as db:
         set_current_organisation(db, organisation_id)
-        lexical_rows = db.scalars(
-            select(DocumentChunk)
-            .join(Document, Document.id == DocumentChunk.document_id)
-            .where(
-                Document.organisation_id == organisation_id,
-                DocumentChunk.content.ilike(f"%{query[:100]}%"),
-            )
-            .limit(limit)
-        ).all()
+        lexical_rows = []
+        if keywords:
+            lexical_rows = db.scalars(
+                select(DocumentChunk)
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .where(
+                    Document.organisation_id == organisation_id,
+                    or_(*[
+                        DocumentChunk.content.ilike(_like_pattern(term), escape="\\")
+                        for term in keywords
+                    ]),
+                )
+                .limit(limit)
+            ).all()
         lexical_hits = []
         for row in lexical_rows:
             document = db.scalar(
