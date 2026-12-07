@@ -4,13 +4,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.core.config import settings
+from app.core.rate_limit import apply_auth_rate_limit
 from app.core.security import create_access_token, create_refresh_token, hash_password, hash_refresh_token, verify_password
 from app.models import AuthSession, EmailVerification, User
 from app.services.email import email_delivery_configured, send_verification_email
@@ -21,7 +22,8 @@ ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
 
 
 @router.post("/auth/register", response_model=RegisterResponse, status_code=202)
-def register(payload: RegisterRequest, db: DbSession):
+def register(payload: RegisterRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="register", identity=str(payload.email))
     if not email_delivery_configured():
         raise HTTPException(
             status_code=503,
@@ -72,7 +74,9 @@ def register(payload: RegisterRequest, db: DbSession):
 
 
 @router.post("/auth/verify-email")
-def verify_email(payload: VerifyEmailRequest, db: DbSession):
+def verify_email(payload: VerifyEmailRequest, request: Request, db: DbSession):
+    token_identity = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
+    apply_auth_rate_limit(request, action="verify-email", identity=token_identity)
     token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
     verification = db.scalar(
         select(EmailVerification)
@@ -114,7 +118,8 @@ def issue_session(db: Session, user: User) -> TokenResponse:
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: DbSession):
+def login(payload: LoginRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="login", identity=str(payload.email))
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
@@ -126,7 +131,8 @@ def login(payload: LoginRequest, db: DbSession):
 
 
 @router.post("/auth/refresh", response_model=TokenResponse)
-def refresh_tokens(payload: RefreshRequest, db: DbSession):
+def refresh_tokens(payload: RefreshRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="refresh", identity=hash_refresh_token(payload.refresh_token))
     token_hash = hash_refresh_token(payload.refresh_token)
     session = db.scalar(
         select(AuthSession)
