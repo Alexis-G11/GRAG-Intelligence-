@@ -30,7 +30,7 @@ jobs:
           python-version: '3.12'
       - run: pip install -e '.[dev]' pip-audit
         working-directory: apps/api
-      - run: pip-audit
+      - run: pip-audit --skip-editable
         working-directory: apps/api
       - run: PGPASSWORD=postgres psql -h localhost -U postgres -d grag -c "CREATE ROLE grag_app LOGIN PASSWORD 'grag_app' NOSUPERUSER NOBYPASSRLS; GRANT ALL ON SCHEMA public TO grag_app;"
       - run: python -m alembic heads
