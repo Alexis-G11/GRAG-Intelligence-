@@ -284,10 +284,28 @@ def exchange_supabase_session(
     payload: SupabaseSessionExchange,
     user: CurrentUser,
     response: Response,
+    user_session_db: DbSession,
 ):
     if not settings.supabase_url or not settings.supabase_anon_key:
         raise HTTPException(status_code=503, detail="Supabase Auth is not configured")
-    _set_refresh_cookie(response, payload.refresh_token)
+    try:
+        refreshed = httpx.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=refresh_token",
+            headers={"apikey": settings.supabase_anon_key, "Content-Type": "application/json"},
+            json={"refresh_token": payload.refresh_token},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Authentication service is unavailable") from exc
+    if refreshed.status_code != 200:
+        raise HTTPException(status_code=401, detail="Supabase refresh session is invalid")
+    session_data = refreshed.json()
+    rotated_refresh_token = str(session_data.get("refresh_token", ""))
+    rotated_access_token = str(session_data.get("access_token", ""))
+    refreshed_user = _resolve_supabase_user(rotated_access_token, user_session_db)
+    if not rotated_refresh_token or refreshed_user is None or refreshed_user.id != user.id:
+        raise HTTPException(status_code=401, detail="Access and refresh credentials do not belong to the same account")
+    _set_refresh_cookie(response, rotated_refresh_token)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return {"user": UserOut.model_validate(user)}
