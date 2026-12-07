@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -39,6 +39,7 @@ from app.services.email import email_delivery_configured, send_verification_emai
 router = APIRouter(tags=["authentication"])
 legacy_bearer = HTTPBearer(auto_error=False)
 ALLOWED_ROLES = {"administrator", "manager", "analyst", "viewer"}
+SUPABASE_REFRESH_COOKIE = "grag_supabase_refresh"
 
 
 @router.post("/auth/register", response_model=RegisterResponse, status_code=202)
@@ -250,6 +251,112 @@ def link_legacy_account(
         user.platform_role = "super_admin"
     db.commit()
     return {"message": "Your existing account is now linked to Supabase Auth."}
+
+
+class SupabaseSessionExchange(BaseModel):
+    refresh_token: str
+
+
+def _validate_session_origin(request: Request) -> None:
+    if settings.app_env.strip().lower() == "production":
+        if request.headers.get("origin") != settings.web_origin:
+            raise HTTPException(status_code=403, detail="Invalid session request origin")
+        if request.headers.get("x-grag-session") != "1":
+            raise HTTPException(status_code=403, detail="Session request header is required")
+
+
+def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    production = settings.app_env.strip().lower() == "production"
+    response.set_cookie(
+        key=SUPABASE_REFRESH_COOKIE,
+        value=refresh_token,
+        max_age=settings.refresh_token_days * 24 * 60 * 60,
+        httponly=True,
+        secure=production,
+        samesite="none" if production else "lax",
+        path="/api/v1/auth/session",
+    )
+
+
+@router.post("/auth/session")
+def exchange_supabase_session(
+    payload: SupabaseSessionExchange,
+    user: CurrentUser,
+    response: Response,
+):
+    if not settings.supabase_url or not settings.supabase_anon_key:
+        raise HTTPException(status_code=503, detail="Supabase Auth is not configured")
+    _set_refresh_cookie(response, payload.refresh_token)
+    return {"user": UserOut.model_validate(user)}
+
+
+@router.post("/auth/session/refresh")
+def refresh_supabase_session(
+    request: Request,
+    response: Response,
+    db: DbSession,
+    refresh_token: Annotated[str | None, Cookie(alias=SUPABASE_REFRESH_COOKIE)] = None,
+):
+    _validate_session_origin(request)
+    if not refresh_token:
+        raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
+    try:
+        refreshed = httpx.post(
+            f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=refresh_token",
+            headers={"apikey": settings.supabase_anon_key, "Content-Type": "application/json"},
+            json={"refresh_token": refresh_token},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=503, detail="Authentication service is unavailable") from exc
+    if refreshed.status_code != 200:
+        response.delete_cookie(
+            key=SUPABASE_REFRESH_COOKIE,
+            path="/api/v1/auth/session",
+            secure=settings.app_env.strip().lower() == "production",
+            httponly=True,
+            samesite="none" if settings.app_env.strip().lower() == "production" else "lax",
+        )
+        raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
+    data = refreshed.json()
+    access_token = str(data.get("access_token", ""))
+    next_refresh = str(data.get("refresh_token", ""))
+    if not access_token or not next_refresh:
+        raise HTTPException(status_code=502, detail="Authentication service returned an invalid session")
+    user = _resolve_supabase_user(access_token, db)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Could not validate refreshed identity")
+    _set_refresh_cookie(response, next_refresh)
+    return {"access_token": access_token, "expires_in": data.get("expires_in", 3600)}
+
+
+@router.post("/auth/session/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout_supabase_session(
+    request: Request,
+    response: Response,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    refresh_token: Annotated[str | None, Cookie(alias=SUPABASE_REFRESH_COOKIE)] = None,
+):
+    _validate_session_origin(request)
+    if credentials is not None and settings.supabase_url and settings.supabase_anon_key:
+        try:
+            httpx.post(
+                f"{settings.supabase_url.rstrip('/')}/auth/v1/logout",
+                headers={
+                    "apikey": settings.supabase_anon_key,
+                    "Authorization": f"Bearer {credentials.credentials}",
+                },
+                timeout=8.0,
+            )
+        except httpx.HTTPError:
+            pass
+    response.delete_cookie(
+        key=SUPABASE_REFRESH_COOKIE,
+        path="/api/v1/auth/session",
+        secure=settings.app_env.strip().lower() == "production",
+        httponly=True,
+        samesite="none" if settings.app_env.strip().lower() == "production" else "lax",
+    )
 
 
 @router.get("/auth/me", response_model=UserOut)
