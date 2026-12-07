@@ -20,6 +20,7 @@ from app.services.documents import (
     list_documents,
 )
 from app.services.graph import delete_document_graph
+from app.services.ingestion_dispatch import enqueue_document_ingestion
 from app.services.storage import delete_object, store_upload
 from app.services.upload_validation import validate_upload_content
 from app.workers.ingestion import ingest_document
@@ -38,6 +39,7 @@ class DocumentOut(BaseModel):
     status: str
     collection_id: UUID | None
     created_at: datetime
+    processing_error: str | None = None
 
 
 class BulkUploadItem(BaseModel):
@@ -151,12 +153,7 @@ async def upload_document(
     content = await file.read(settings.max_upload_bytes + 1)
     try:
         document = _save_one(db, file, content, collection_id, user, context.id)
-        try:
-            ingest_document.delay(str(document.id), str(context.id))
-        except Exception:
-            logger.exception("Could not schedule document ingestion for document %s", document.id)
-            document.status = "queued"
-            db.commit()
+        enqueue_document_ingestion(db, document, context.id)
         return document
     except HTTPException:
         raise
@@ -194,12 +191,7 @@ async def bulk_upload(
         content = await file.read(settings.max_upload_bytes + 1)
         try:
             document = _save_one(db, file, content, collection_id, user, context.id)
-            try:
-                ingest_document.delay(str(document.id), str(context.id))
-            except Exception:
-                logger.exception("Could not schedule document ingestion for document %s", document.id)
-                document.status = "queued"
-                db.commit()
+            enqueue_document_ingestion(db, document, context.id)
             results.append(BulkUploadItem(filename=file.filename or "document", document=document))
         except HTTPException as exc:
             results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
