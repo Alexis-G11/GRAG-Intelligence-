@@ -4,6 +4,7 @@ on:
     branches: [feature/supabase-multitenancy]
     paths:
       - "apps/web/package.json"
+      - ".github/workflows/refresh-npm-lock.yml"
 permissions:
   contents: write
 jobs:
