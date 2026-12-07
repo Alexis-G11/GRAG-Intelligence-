@@ -10,9 +10,10 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
+from app.core.config import settings
 from app.core.rate_limit import enforce_rate_limit
 from app.models import Document, IngestionJob, User
-from sqlalchemy import select
+from sqlalchemy import func, select
 from app.services.audit import record_audit_event
 from app.services.documents import (
     create_document,
@@ -120,6 +121,16 @@ def _save_one(
     organisation_id: UUID,
 ):
     content_type = _validate_upload(file, content)
+    used_bytes = db.scalar(
+        select(func.coalesce(func.sum(Document.size_bytes), 0)).where(
+            Document.organisation_id == organisation_id
+        )
+    ) or 0
+    if used_bytes + len(content) > settings.max_organisation_storage_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail="This organisation has reached its document storage quota.",
+        )
     key = None
     try:
         key, checksum = store_upload(
