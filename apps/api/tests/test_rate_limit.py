@@ -104,3 +104,43 @@ def test_api_rate_limit_returns_503_when_redis_is_unavailable(monkeypatch):
         rate_limit.apply_auth_rate_limit(request, action="login", identity="user@example.com")
 
     assert error.value.status_code == 503
+
+
+
+def test_enforce_auth_rate_limits_uses_cloudflare_client_ip(monkeypatch):
+    from starlette.requests import Request
+
+    captured = []
+    monkeypatch.setattr(
+        rate_limit,
+        "consume_rate_limit",
+        lambda **kwargs: captured.append(kwargs),
+    )
+    request = Request({
+        "type": "http",
+        "client": ("10.0.0.2", 1234),
+        "headers": [(b"cf-connecting-ip", b"203.0.113.9")],
+    })
+
+    rate_limit.enforce_auth_rate_limits(request, action="login")
+
+    assert captured[0]["identity"] == "203.0.113.9"
+
+
+def test_enforce_auth_rate_limits_falls_back_to_direct_client_without_edge_header(monkeypatch):
+    from starlette.requests import Request
+
+    captured = []
+    monkeypatch.setattr(
+        rate_limit,
+        "consume_rate_limit",
+        lambda **kwargs: captured.append(kwargs),
+    )
+    request = Request({
+        "type": "http",
+        "client": ("192.0.2.22", 1234),
+    })
+
+    rate_limit.enforce_auth_rate_limits(request, action="login")
+
+    assert captured[0]["identity"] == "192.0.2.22"
