@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 
 from app.core import rate_limit
@@ -145,6 +146,24 @@ def test_enforce_auth_rate_limits_falls_back_to_direct_client_without_edge_heade
     rate_limit.enforce_auth_rate_limits(request, action="login")
 
     assert captured[0]["identity"] == "192.0.2.22"
+
+
+class LegacyFakeRedis:
+    result = [1, 60]
+    error = None
+    closed = False
+
+    @classmethod
+    def from_url(cls, *_args, **_kwargs):
+        return cls()
+
+    def eval(self, *_args):
+        if self.error:
+            raise self.error
+        return self.result
+
+    def close(self):
+        type(self).closed = True
 
 
 def test_rate_limit_allows_requests_under_limit(monkeypatch):
