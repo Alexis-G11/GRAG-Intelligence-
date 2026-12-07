@@ -13,9 +13,9 @@ from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_ro
 from app.core.config import settings
 from app.core.rate_limit import enforce_rate_limit
 from app.core.security import hash_password
-from app.db.session import set_current_organisation
 from app.models import AuditEvent, Organisation, OrganisationMembership, User
 from app.services.audit import record_audit_event
+from app.services.workspaces import create_workspace
 
 router = APIRouter(prefix="/organisations", tags=["organisations"])
 ALLOWED_MEMBER_ROLES = {"manager", "analyst", "viewer"}
@@ -42,13 +42,6 @@ class MemberInvite(BaseModel):
 
 class MemberRoleUpdate(BaseModel):
     role: str
-
-
-def _slugify(value: str) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
-    if not slug:
-        raise HTTPException(status_code=422, detail="Organisation name must contain letters or numbers")
-    return slug[:80]
 
 
 @router.get("", response_model=list[OrganisationOut])
@@ -84,33 +77,9 @@ def create_organisation(payload: OrganisationCreate, user: CurrentUser, db: DbSe
     name = payload.name.strip()
     if len(name) < 2:
         raise HTTPException(status_code=422, detail="Organisation name is required")
-    base_slug = _slugify(name)
-    slug = base_slug
-    suffix = 2
-    while db.scalar(select(Organisation.id).where(Organisation.slug == slug)) is not None:
-        slug = f"{base_slug[:75]}-{suffix}"
-        suffix += 1
-    organisation = Organisation(name=name, slug=slug, created_by=user.id, status="active")
-    db.add(organisation)
-    db.flush()
-    set_current_organisation(db, organisation.id)
-    db.add(
-        OrganisationMembership(
-            organisation_id=organisation.id,
-            user_id=user.id,
-            role="administrator",
-            status="active",
-        )
-    )
-    record_audit_event(
-        db,
-        organisation_id=organisation.id,
-        actor_user_id=user.id,
-        action="organisation.created",
-        target_type="organisation",
-        target_id=str(organisation.id),
-        details={"name": name, "slug": slug},
-    )
+    if not re.search(r"[A-Za-z0-9]", name):
+        raise HTTPException(status_code=422, detail="Organisation name must contain letters or numbers")
+    organisation = create_workspace(db, user, name)
     try:
         db.commit()
     except IntegrityError as exc:

@@ -52,9 +52,6 @@ class Settings(BaseSettings):
     embedding_model: str = ""
     embedding_dimensions: int = 1536
     ocr_enabled: bool = True
-    bootstrap_admin_email: str = ""
-    bootstrap_admin_name: str = "System Administrator"
-    bootstrap_admin_password: str = ""
     platform_super_admin_email: str = ""
 
     @field_validator("database_url", mode="before")

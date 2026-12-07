@@ -5,7 +5,6 @@ from typing import Annotated
 from uuid import UUID
 
 import httpx
-import jwt
 from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
@@ -16,6 +15,7 @@ from app.core.config import settings
 from app.core.security import hash_password
 from app.db.session import get_db, set_current_organisation
 from app.models import Organisation, OrganisationMembership, User
+from app.services.workspaces import ensure_personal_workspace
 
 bearer = HTTPBearer(auto_error=False)
 DbSession = Annotated[Session, Depends(get_db)]
@@ -62,13 +62,27 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
 
     user = db.scalar(select(User).where(User.supabase_user_id == supabase_id))
     if user is None:
-        # Never link an existing account solely because the email strings match.
         existing_email = db.scalar(select(User).where(User.email == email))
-        if existing_email is not None:
+        if existing_email is not None and existing_email.supabase_user_id is None:
+            # A profile created before Supabase Auth (or by an invitation that has not
+            # been accepted yet) is attached to the Supabase identity automatically.
+            # This is safe only because Supabase has confirmed the user controls this
+            # email address (checked above), so keep "Confirm email" enabled in Supabase.
+            existing_email.supabase_user_id = supabase_id
+            existing_email.email_verified = True
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+            user = db.scalar(select(User).where(User.supabase_user_id == supabase_id))
+            if user is None:
+                raise HTTPException(status_code=409, detail="Could not sign you in. Please try again.")
+        elif existing_email is not None:
             raise HTTPException(
                 status_code=409,
-                detail="This email belongs to an existing account. Complete the account-linking process first.",
+                detail="This email is already used by another sign-in. Contact your administrator.",
             )
+    if user is None:
         metadata = identity.get("user_metadata") or {}
         full_name = str(metadata.get("full_name") or metadata.get("name") or email.split("@")[0])[:160]
         platform_role = (
@@ -123,6 +137,7 @@ def _resolve_supabase_user(access_token: str, db: Session) -> User | None:
     db.commit()
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Your account is disabled")
+    ensure_personal_workspace(db, user)
     return user
 
 
@@ -138,29 +153,12 @@ def get_current_user(
     if credentials is None:
         raise unauthorized
 
-    # Supabase Auth is authoritative when configured. Legacy tokens remain accepted
-    # during the controlled migration window for existing installations.
+    # Supabase Auth is the only accepted identity.
     supabase_user = _resolve_supabase_user(credentials.credentials, db)
     if supabase_user is not None:
         return supabase_user
 
-    if settings.app_env.strip().lower() == "production":
-        raise unauthorized
-    try:
-        payload = jwt.decode(
-            credentials.credentials,
-            settings.jwt_secret,
-            algorithms=[settings.jwt_algorithm],
-        )
-        if payload.get("type") != "access":
-            raise unauthorized
-        user_id = UUID(payload["sub"])
-    except (jwt.PyJWTError, KeyError, ValueError):
-        raise unauthorized
-    user = db.get(User, user_id)
-    if user is None or not user.is_active or not user.email_verified:
-        raise unauthorized
-    return user
+    raise unauthorized
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]

@@ -118,6 +118,7 @@ export default function App() {
   const [recoveryType, setRecoveryType] = useState<"recovery" | "invite">("recovery");
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [organisationId, setOrganisationId] = useState(() => sessionStorage.getItem("grag-organisation-id") ?? "");
+  const [workspaceRole, setWorkspaceRole] = useState("");
 
   useEffect(() => {
     fetch(API + "/api/v1/health").then((r) => { if (!r.ok) throw new Error(); setApi("online"); }).catch(() => setApi("offline"));
@@ -176,19 +177,16 @@ export default function App() {
       setOrganisations(items);
       let selected = items.find((item) => item.id === sessionStorage.getItem("grag-organisation-id"));
       if (!selected && items.length) selected = items[0];
-      if (!selected && items.length === 0) {
-        const workspaceName = window.prompt("Welcome! What should your organisation workspace be called?");
-        if (workspaceName?.trim()) {
-          const created = await request("/organisations", session.access_token, { method: "POST", body: JSON.stringify({ name: workspaceName.trim() }) });
-          selected = created;
-          setOrganisations([created]);
-        }
+      if (!selected) {
+        // Every account gets its own workspace on first sign-in, so this only happens if the server is still catching up.
+        setError("Your workspace is still being set up. Please refresh the page in a moment.");
+        return;
       }
-      if (selected && active) {
+      if (active) {
         sessionStorage.setItem("grag-organisation-id", selected.id);
         setOrganisationId(selected.id);
-        const current = await request("/organisations/current", session.access_token);
-        setSession((value) => value ? { ...value, user: { ...value.user, role: current.role } } : null);
+        setWorkspaceRole(selected.role ?? "");
+        setError("");
       }
     }).catch((e) => { if (active) setError((e as Error).message); });
     return () => { active = false; };
@@ -213,8 +211,11 @@ export default function App() {
     sessionStorage.removeItem("grag-organisation-id");
     setOrganisations([]);
     setOrganisationId("");
+    setWorkspaceRole("");
     setSession(null);
     setPage("Overview");
+    setError("");
+    setNotice("");
   }
   async function login(email: string, password: string) {
     setError("");
@@ -228,28 +229,8 @@ export default function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(supabaseErrorMessage(data, "Email or password is incorrect."));
-      let profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
-      let profile = await profileResponse.json().catch(() => ({}));
-      if (profileResponse.status === 409) {
-        const legacyPassword = window.prompt("This email belongs to an existing GRAG account. Enter your previous GRAG password to securely link the account.");
-        if (!legacyPassword) throw new Error("Account linking was cancelled. Your existing account has not been changed.");
-        const legacyResponse = await fetch(API + "/api/v1/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, password: legacyPassword }),
-        });
-        const legacySession = await legacyResponse.json().catch(() => ({}));
-        if (!legacyResponse.ok) throw new Error("The previous GRAG account could not be verified. Check the old password or ask an administrator for help.");
-        const linkResponse = await fetch(API + "/api/v1/auth/link-supabase", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: "Bearer " + legacySession.access_token },
-          body: JSON.stringify({ supabase_access_token: data.access_token }),
-        });
-        const linkResult = await linkResponse.json().catch(() => ({}));
-        if (!linkResponse.ok) throw new Error(apiErrorMessage(linkResult, "Could not link the existing account."));
-        profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
-        profile = await profileResponse.json().catch(() => ({}));
-      }
+      const profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
+      const profile = await profileResponse.json().catch(() => ({}));
       if (!profileResponse.ok) throw new Error(apiErrorMessage(profile, "Could not load your account."));
       const secureProfile = await establishSession(data.access_token, data.refresh_token);
       saveSession({ access_token: data.access_token, expires_in: data.expires_in, user: secureProfile });
@@ -303,41 +284,49 @@ export default function App() {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(supabaseErrorMessage(data, "Account registration failed."));
-    setAuthNotice("Check your email and confirm your account. After confirmation, sign in and create your organisation workspace.");
+    setAuthNotice("Check your email and confirm your account, then sign in. Your own workspace is created automatically.");
   }
 
   if (recoveryToken) return <PasswordReset invite={recoveryType === "invite"} onSubmit={completePasswordReset} />;
-  if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} onForgotPassword={requestPasswordReset} />;
-  const canManage = session.user.role === "administrator" || session.user.role === "manager";
-  const canUpload = canManage || session.user.role === "analyst";
+  if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} onForgotPassword={requestPasswordReset} onClearMessages={() => { setError(""); setAuthNotice(""); }} />;
+  const role = workspaceRole || session.user.role;
+  const canManage = role === "administrator" || role === "manager";
+  const canUpload = canManage || role === "analyst";
+  const currentWorkspace = organisations.find((org) => org.id === organisationId);
   return (
     <div className="shell">
       <aside className="sidebar">
         <div className="brand"><div className="brand-icon"><Boxes size={22} /></div><div><b>GRAG</b></div></div>
-        <div className="workspace"><span>W</span><div><b>Workspace</b><small>Private deployment</small></div><ChevronDown size={15} /></div>
-        {["WORKSPACE", "INSIGHTS", "ADMINISTRATION", "PLATFORM"].map((group) => (
+        <div className="workspace"><span>{(currentWorkspace?.name ?? "W").slice(0, 1).toUpperCase()}</span><div><b>{currentWorkspace?.name ?? "Workspace"}</b><small>{organisations.length > 1 ? organisations.length + " workspaces" : "Private workspace"}</small></div><ChevronDown size={15} /></div>
+        {["WORKSPACE", "INSIGHTS", "ADMINISTRATION", "PLATFORM"].map((group) => {
+          const items = pages.filter((item) => item.group === group && (item.name !== "Users & Access" || role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin"));
+          if (items.length === 0) return null;
+          return (
           <section className="nav-group" key={group}><label>{group}</label>
-            {pages.filter((item) => item.group === group && (item.name !== "Users & Access" || session.user.role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin")).map(({ name, icon: Icon }) => (
+            {items.map(({ name, icon: Icon }) => (
               <button key={name} className={page === name ? "nav active" : "nav"} onClick={() => { setPage(name); setError(""); setNotice(""); }}><Icon size={17} />{name}</button>
             ))}
           </section>
-        ))}
-        <div className="sidebar-foot"><ShieldCheck size={17} /><span>Private workspace<small>Data in your organisation's deployment</small></span></div>
-        <button className="profile-button" onClick={signOut}><span className="avatar">{session.user.full_name.slice(0,1).toUpperCase()}</span><span><b>{session.user.full_name}</b><small>{session.user.role}</small></span><LogOut size={16}/></button>
+          );
+        })}
+        <div className="sidebar-foot"><ShieldCheck size={17} /><span>Private workspace<small>Only your workspace members can see your data</small></span></div>
+        <button className="profile-button" onClick={signOut}><span className="avatar">{session.user.full_name.slice(0,1).toUpperCase()}</span><span><b>{session.user.full_name}</b><small>{role}</small></span><LogOut size={16}/></button>
       </aside>
       <main>
-        <header><span>Workspace　/　<b>{page}</b></span><span className="header-tools">{organisations.length > 1 && <select value={organisationId} onChange={async (e) => { const id = e.target.value; sessionStorage.setItem("grag-organisation-id", id); setOrganisationId(id); try { const current = await request("/organisations/current", session!.access_token); setSession((value) => value ? { ...value, user: { ...value.user, role: current.role } } : null); } catch (err) { setError((err as Error).message); } }}>{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>}<span className={"api " + api}>● API {api}</span></span></header>
+        <header><span>Workspace　/　<b>{page}</b></span><span className="header-tools">{organisations.length > 1 && <select value={organisationId} onChange={async (e) => { const id = e.target.value; sessionStorage.setItem("grag-organisation-id", id); setOrganisationId(id); setWorkspaceRole(""); setError(""); try { const current = await request("/organisations/current", session!.access_token); setWorkspaceRole(current.role ?? ""); } catch (err) { setError((err as Error).message); } }}>{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>}<span className={"api " + api}>● API {api}</span></span></header>
         <div className="content">
           {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
+          <div key={organisationId || "none"} style={{ display: "contents" }}>
           {page === "Overview" && <Overview onNavigate={setPage} />}
           {page === "Documents" && <Documents token={session.access_token} canUpload={canUpload} canManage={canManage} onNotice={setNotice} onError={setError} />}
           {page === "AI Assistant" && <Assistant token={session.access_token} onError={setError} />}
           {page === "Search" && <Assistant token={session.access_token} searchOnly onError={setError} />}
           {page === "Knowledge Graph" && <Graph token={session.access_token} onError={setError} />}
-          {page === "Users & Access" && session.user.role === "administrator" && <UsersPanel token={session.access_token} onError={setError} />}
+          {page === "Users & Access" && role === "administrator" && <UsersPanel token={session.access_token} onError={setError} />}
           {page === "Activity" && <Jobs token={session.access_token} onError={setError} />}
           {page === "Settings" && <SettingsPanel user={session.user} />}
           {page === "Platform Admin" && session.user.platform_role === "super_admin" && <PlatformPanel token={session.access_token} onError={setError} />}
+          </div>
           <footer>GRAG</footer>
         </div>
       </main>
@@ -346,7 +335,7 @@ export default function App() {
 }
 
 function Login({
-  api, error, notice, onLogin, onRegister, onForgotPassword,
+  api, error, notice, onLogin, onRegister, onForgotPassword, onClearMessages,
 }: {
   api: string;
   error: string;
@@ -354,6 +343,7 @@ function Login({
   onLogin: (email: string, password: string) => void;
   onRegister: (fullName: string, email: string, password: string) => Promise<void>;
   onForgotPassword: (email: string) => Promise<void>;
+  onClearMessages: () => void;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
@@ -407,7 +397,7 @@ function Login({
         <div className="brand-icon"><Boxes size={24}/></div>
         <div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div>
         <h1>{mode === "login" ? "Welcome back." : "Create your account."}</h1>
-        <p>{mode === "login" ? "Sign in to your organisation's knowledge workspace." : "Create an account to access your organisation's knowledge workspace."}</p>
+        <p>{mode === "login" ? "Sign in to your knowledge workspace." : "Create a free account. Your private workspace is ready as soon as you sign in."}</p>
         {(resetNotice || notice) && <div className="alert success">{resetNotice || notice}</div>}
         {(error || localError) && <div className="alert error">{localError || error}</div>}
         {mode === "register" && (
@@ -450,12 +440,12 @@ function Login({
         {mode === "login" ? (
           <div className="auth-switch">
             <span>Don't have an account?</span>
-            <button type="button" className="secondary" onClick={() => { setMode("register"); setLocalError(""); }}>Create Account</button>
+            <button type="button" className="secondary" onClick={() => { setMode("register"); setLocalError(""); setResetNotice(""); onClearMessages(); }}>Create Account</button>
           </div>
         ) : (
           <div className="auth-switch">
             <span>Already have an account?</span>
-            <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); }}>Back to Sign In</button>
+            <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); setResetNotice(""); onClearMessages(); }}>Back to Sign In</button>
           </div>
         )}
         {api === "offline" && <small className="muted">We can't reach the GRAG server right now. Sign-in may not work until it is back.</small>}
