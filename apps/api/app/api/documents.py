@@ -1,6 +1,4 @@
 import logging
-import io
-import zipfile
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -23,25 +21,12 @@ from app.services.documents import (
 )
 from app.services.graph import delete_document_graph
 from app.services.storage import delete_object, store_upload
+from app.services.upload_validation import validate_upload_content
 from app.workers.ingestion import ingest_document
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents", tags=["documents"])
-
-ALLOWED_TYPES = {
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword",
-    "text/plain",
-    "text/markdown",
-    "text/html",
-    "text/csv",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
-
-MAX_FILE_SIZE = 30 * 1024 * 1024
-
 
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -61,55 +46,13 @@ class BulkUploadItem(BaseModel):
     error: str | None = None
 
 
-def _validate_upload(file: UploadFile, content: bytes) -> str:
-    filename = file.filename or "document"
-    content_type = (file.content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
-    suffix = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
-
-    expected_types = {
-        "pdf": {"application/pdf"},
-        "docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
-        "txt": {"text/plain"},
-        "md": {"text/markdown", "text/plain"},
-        "html": {"text/html"},
-        "htm": {"text/html"},
-        "csv": {"text/csv", "application/csv", "text/plain"},
-        "xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
-    }
-    if suffix not in expected_types:
-        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {filename}")
-    if not content:
-        raise HTTPException(status_code=400, detail=f"Empty file: {filename}")
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {filename}")
-    if content_type not in expected_types[suffix] and content_type != "application/octet-stream":
-        raise HTTPException(status_code=415, detail=f"File type does not match its extension: {filename}")
-
-    # Do not trust the browser-supplied MIME type. Verify container formats and
-    # ensure text uploads are actually decodable text before storing them.
-    if suffix == "pdf" and not content.startswith(b"%PDF-"):
-        raise HTTPException(status_code=415, detail=f"Invalid PDF file: {filename}")
-    if suffix in {"docx", "xlsx"}:
-        try:
-            with zipfile.ZipFile(io.BytesIO(content)) as archive:
-                required_member = "word/document.xml" if suffix == "docx" else "xl/workbook.xml"
-                members = archive.infolist()
-                if required_member not in archive.namelist():
-                    raise ValueError("Missing expected Office document part")
-                if len(members) > 10_000 or sum(item.file_size for item in members) > 150 * 1024 * 1024:
-                    raise ValueError("Office document expands beyond safe processing limits")
-                if archive.testzip() is not None:
-                    raise ValueError("Corrupt Office document archive")
-        except (zipfile.BadZipFile, ValueError, OSError):
-            raise HTTPException(status_code=415, detail=f"Invalid Office document: {filename}")
-    if suffix in {"txt", "md", "html", "htm", "csv"}:
-        try:
-            content.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            raise HTTPException(status_code=415, detail=f"File must contain valid UTF-8 text: {filename}")
-        if b"\x00" in content:
-            raise HTTPException(status_code=415, detail=f"Binary content is not allowed: {filename}")
-    return content_type
+def _validate_upload(file: UploadFile, content: bytes) -> tuple[str, str]:
+    return validate_upload_content(
+        file.filename,
+        file.content_type,
+        content,
+        settings.max_upload_bytes,
+    )
 
 
 def _save_one(
@@ -120,7 +63,7 @@ def _save_one(
     user: User,
     organisation_id: UUID,
 ):
-    content_type = _validate_upload(file, content)
+    filename, content_type = _validate_upload(file, content)
     # Serialize quota checks per organisation so simultaneous uploads cannot overrun it.
     db.scalar(select(Organisation.id).where(Organisation.id == organisation_id).with_for_update())
     used_bytes = db.scalar(
@@ -137,13 +80,13 @@ def _save_one(
     try:
         key, checksum = store_upload(
             organisation_id,
-            file.filename or "document",
+            filename,
             content,
         )
         document = create_document(
             db,
             organisation_id=organisation_id,
-            filename=file.filename or "document",
+            filename=filename,
             content_type=content_type,
             storage_key=key,
             checksum=checksum,
@@ -205,7 +148,7 @@ async def upload_document(
         limit=30,
         window_seconds=3600,
     )
-    content = await file.read(MAX_FILE_SIZE + 1)
+    content = await file.read(settings.max_upload_bytes + 1)
     try:
         document = _save_one(db, file, content, collection_id, user, context.id)
         try:
@@ -248,7 +191,7 @@ async def bulk_upload(
 
     results = []
     for file in files:
-        content = await file.read(MAX_FILE_SIZE + 1)
+        content = await file.read(settings.max_upload_bytes + 1)
         try:
             document = _save_one(db, file, content, collection_id, user, context.id)
             try:
