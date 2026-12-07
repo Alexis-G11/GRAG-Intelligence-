@@ -288,6 +288,8 @@ def exchange_supabase_session(
     if not settings.supabase_url or not settings.supabase_anon_key:
         raise HTTPException(status_code=503, detail="Supabase Auth is not configured")
     _set_refresh_cookie(response, payload.refresh_token)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {"user": UserOut.model_validate(user)}
 
 
@@ -328,6 +330,8 @@ def refresh_supabase_session(
     if user is None:
         raise HTTPException(status_code=401, detail="Could not validate refreshed identity")
     _set_refresh_cookie(response, next_refresh)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
     return {"access_token": access_token, "expires_in": data.get("expires_in", 3600)}
 
 
