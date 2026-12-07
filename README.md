@@ -24,6 +24,10 @@ Supabase Storage is used for original uploads and extracted text artifacts. Supa
 
 The API uses local PostgreSQL in Docker by default. For local testing against Supabase PostgreSQL instead, set `DATABASE_URL` to your Supabase PostgreSQL connection string and do not use the local PostgreSQL service as the API database.
 
+## Scanned PDF OCR
+
+PDF extraction prefers embedded text. When a page has no usable text layer, OCR runs automatically when `OCR_ENABLED=true` (the default). The API rasterizes only those pages and uses Tesseract at 180 DPI. To bound processing time, each page has a 20-second OCR timeout and no more than 50 pages per document are OCR-processed. Split larger scanned PDFs into smaller files. The Docker image installs the Tesseract executable; local API development also requires Tesseract to be installed. Set `OCR_ENABLED=false` to disable OCR.
+
 ## Hosted deployment
 
 ### Supabase
