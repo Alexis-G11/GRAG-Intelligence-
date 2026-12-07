@@ -8,6 +8,7 @@ import httpx
 import jwt
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -254,7 +255,7 @@ def link_legacy_account(
 
 
 class SupabaseSessionExchange(BaseModel):
-    refresh_token: str
+    refresh_token: str = Field(min_length=20, max_length=512)
 
 
 def _validate_session_origin(request: Request) -> None:
