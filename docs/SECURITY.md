@@ -2,7 +2,8 @@
 
 ## Implemented controls
 
-- Supabase Auth access tokens are validated against the Supabase Auth user endpoint. A local user profile is provisioned only after the identity and verified email are confirmed.
+- Supabase Auth access tokens are validated against the Supabase Auth user endpoint. The sign-in screen supports password-reset requests and a recovery-token-protected password update flow.
+- Legacy API sign-in/account-linking, organisation invitations and document uploads use shared Redis-backed rate limits. In production, rate-limit storage failures fail closed rather than silently disabling protection. A local user profile is provisioned only after the identity and verified email are confirmed.
 - Existing accounts are linked only through a signed-in legacy session plus a verified Supabase identity with the same email address. Email-string matching alone is never used for automatic linking.
 - Production disables legacy JWT authentication. The legacy account-linking endpoint remains available for controlled migration.
 - Organisation membership is checked on every organisation-scoped API request. The selected workspace is supplied with `X-Organisation-ID`.
@@ -21,10 +22,10 @@
 - **Neo4j vector search scale:** vector candidates are retrieved from a shared index and filtered by organisation before returning results. This prevents cross-tenant results from being returned, but a very large tenant population may reduce recall. Evaluate a filterable vector index or tenant-aware index strategy at scale.
 - **Browser token storage:** access and refresh tokens currently live in browser session storage. A hardened production deployment should move refresh tokens to Secure, HttpOnly, SameSite cookies with CSRF protection.
 - **MFA:** enforce MFA for Platform Super Admin accounts and consider requiring it for organisation administrators.
-- **Abuse protection:** add rate limiting for signup, login, invitations, password recovery and uploads, plus bot protection where appropriate.
+- **Abuse protection:** API-side rate limits now cover legacy login/account linking, organisation invitations and uploads. Supabase Auth must retain its own signup, login and password-recovery limits; add edge-level bot protection/WAF rules and monitor rate-limit events before public launch.
 - **Audit trail coverage:** the initial audit trail is in place, but sign-in failures, password recovery, exports, storage access, API key changes and all administrative read actions are not yet captured.
-- **Account recovery:** configure and test password reset, account recovery, email-change verification and invitation expiry/revocation.
-- **Upload safety:** add malware scanning, file signature validation, content-disarm policies and quotas before accepting confidential customer data at scale.
+- **Account recovery:** the frontend password-reset flow is implemented against Supabase Auth, but it still requires real email-delivery testing. Email-change verification and invitation expiry/revocation remain to be implemented or configured.
+- **Upload safety:** uploads now validate file extensions, MIME consistency, PDF signatures, Office ZIP contents, UTF-8 text and expanded Office archive limits. Malware scanning, content-disarm policies, per-organisation storage quotas and quarantine/review remain required before accepting confidential customer data at scale.
 - **Operational resilience:** back up and test restores for PostgreSQL, Neo4j and Supabase Storage. Add centralized logs, alerting, error tracking, retention policies, secrets rotation and dependency/container scanning.
 - **Migration validation:** the organisation migration is intentionally forward-only. Test it against a copy of the production database and verify the backup restore before applying it to production.
 
