@@ -70,6 +70,14 @@ def validate_runtime_configuration() -> None:
         "SUPABASE_ANON_KEY": settings.supabase_anon_key,
         "SUPABASE_SERVICE_ROLE_KEY": settings.supabase_service_role_key,
         "PLATFORM_SUPER_ADMIN_EMAIL": settings.platform_super_admin_email,
+        "DATABASE_URL": settings.database_url,
+        "REDIS_URL": settings.redis_url,
+        "NEO4J_URI": settings.neo4j_uri,
+        "NEO4J_USERNAME": settings.neo4j_username,
+        "NEO4J_PASSWORD": settings.neo4j_password,
+        "LLM_API_KEY": settings.llm_api_key,
+        "LLM_MODEL": settings.llm_model,
+        "EMBEDDING_MODEL": settings.embedding_model,
     }
     missing = [name for name, value in required.items() if not value.strip()]
     if missing:
