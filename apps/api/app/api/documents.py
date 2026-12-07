@@ -9,9 +9,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.models import User
 from app.services.documents import create_document, delete_document_record, get_document, list_documents
+from app.services.ingestion_dispatch import enqueue_document_ingestion
 from app.services.graph import delete_document_graph
 from app.services.storage import delete_object, store_upload
-from app.workers.ingestion import ingest_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 ALLOWED_TYPES = {
@@ -36,6 +36,7 @@ class DocumentOut(BaseModel):
     status: str
     collection_id: UUID | None
     created_at: datetime
+    processing_error: str | None = None
 
 
 class BulkUploadItem(BaseModel):
@@ -98,11 +99,7 @@ async def upload_document(
     content = await file.read(MAX_FILE_SIZE + 1)
     try:
         document = _save_one(db, file, content, collection_id, user)
-        try:
-            ingest_document.delay(str(document.id))
-        except Exception:
-            document.status = "queued"
-            db.commit()
+        enqueue_document_ingestion(db, document)
         return document
     except HTTPException:
         raise
@@ -128,11 +125,7 @@ async def bulk_upload(
         content = await file.read(MAX_FILE_SIZE + 1)
         try:
             document = _save_one(db, file, content, collection_id, user)
-            try:
-                ingest_document.delay(str(document.id))
-            except Exception:
-                document.status = "queued"
-                db.commit()
+            enqueue_document_ingestion(db, document)
             results.append(BulkUploadItem(filename=file.filename or "document", document=document))
         except HTTPException as exc:
             results.append(BulkUploadItem(filename=file.filename or "document", error=str(exc.detail)))
