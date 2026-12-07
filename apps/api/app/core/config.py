@@ -108,8 +108,12 @@ def validate_runtime_configuration() -> None:
     database_options = parse_qs(database.query)
     if database.scheme != "postgresql+psycopg" or database_options.get("sslmode", [""])[0] not in {"require", "verify-ca", "verify-full"}:
         raise RuntimeError("DATABASE_URL must use the psycopg driver and require TLS in production")
-    if urlparse(settings.redis_url).scheme != "rediss":
-        raise RuntimeError("REDIS_URL must use rediss:// TLS in production")
+    redis_endpoint = urlparse(settings.redis_url)
+    if redis_endpoint.scheme != "rediss" and not (
+        redis_endpoint.scheme == "redis"
+        and (redis_endpoint.hostname or "").endswith(".internal")
+    ):
+        raise RuntimeError("REDIS_URL must use TLS, or a provider-private .internal network URL, in production")
     if urlparse(settings.neo4j_uri).scheme not in {"neo4j+s", "bolt+s"}:
         raise RuntimeError("NEO4J_URI must use a TLS-enabled neo4j+s:// or bolt+s:// URI in production")
     if not settings.llm_base_url.startswith("https://"):
