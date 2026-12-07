@@ -39,7 +39,7 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 Create an API web service and a separate Celery worker from `apps/api`. Set `APP_ENV=production` on both services. Both require the same database, Neo4j, Redis, Supabase Auth/Storage, JWT and AI environment variables. Run `alembic upgrade head` as an explicit pre-deploy migration step only after taking and verifying a database backup. Do not hide migration execution inside the API start command. Start the API with `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Start the worker with the repository's Celery application command.
 
 ### Vercel
-Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set `VITE_API_URL` to the deployed Render API URL, `VITE_SUPABASE_URL` to the Supabase project URL, and `VITE_SUPABASE_ANON_KEY` to the Supabase publishable/anon key. Configure the production frontend origin in the API's `WEB_ORIGIN`. The service-role key must never be added to Vercel.
+Set the project root to `apps/web`, build with `npm run build`, and publish `dist`. Set `VITE_API_URL` to the deployed Render API URL, `VITE_SUPABASE_URL` to the Supabase project URL, and `VITE_SUPABASE_ANON_KEY` to the Supabase publishable/anon key. Configure the production frontend origin in the API's `WEB_ORIGIN`. For reliable HttpOnly refresh cookies, use custom frontend/API domains under the same registrable domain (for example, `app.example.com` and `api.example.com`) or proxy `/api` through the frontend origin. Separate Vercel and Render default hostnames may be treated as third-party cookies and blocked by browsers. The service-role key must never be added to Vercel.
 
 
 ## Authentication and account access
