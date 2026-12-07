@@ -1,6 +1,6 @@
 import hashlib
 
-from fastapi import Request
+from fastapi import HTTPException, Request, status
 from redis import Redis
 from redis.exceptions import RedisError
 
@@ -106,3 +106,25 @@ def enforce_auth_rate_limits(
             max_requests=identity_limit,
             window_seconds=identity_window,
         )
+
+
+def apply_auth_rate_limit(
+    request: Request,
+    *,
+    action: str,
+    identity: str | None = None,
+) -> None:
+    try:
+        enforce_auth_rate_limits(request, action=action, identity=identity)
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many authentication requests. Please try again later.",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except RateLimitUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is temporarily unavailable. Please try again shortly.",
+            headers={"Retry-After": "5"},
+        ) from exc
