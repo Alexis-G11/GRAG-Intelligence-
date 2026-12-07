@@ -8,7 +8,7 @@ name = "grag-api"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi>=0.115,<1",
+  "fastapi>=0.165.1,<1",
   "uvicorn[standard]>=0.30,<1",
   "pydantic-settings>=2.5,<3",
   "sqlalchemy>=2.0,<3",
