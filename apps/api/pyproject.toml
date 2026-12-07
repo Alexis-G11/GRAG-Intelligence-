@@ -30,11 +30,11 @@ dependencies = [
   "python-magic>=0.4.27,<1",
   "celery[redis]>=5.4,<6",
   "pytesseract>=0.3.13,<1",
-  "Pillow>=10,<13",
+  "Pillow>=13,<14",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8,<9", "httpx>=0.27,<1", "ruff>=0.7,<1"]
+dev = ["pytest>=9.0.3,<10", "httpx>=0.27,<1", "ruff>=0.7,<1"]
 
 [project.scripts]
 grag-admin = "app.cli:main"
