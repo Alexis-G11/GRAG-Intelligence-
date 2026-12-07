@@ -1,0 +1,123 @@
+# Render Blueprint for GRAG (API + Celery worker + private Key Value).
+# In Render: New > Blueprint > pick this repo. Render will ask for every `sync: false`
+# value once; paste secrets there (never commit them). See docs/DEPLOYMENT.md.
+
+envVarGroups:
+  - name: grag-shared
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: SUPABASE_STORAGE_BUCKET
+        value: grag-documents
+      - key: NEO4J_USERNAME
+        value: neo4j
+      - key: LLM_PROVIDER
+        value: openai-compatible
+      - key: LLM_BASE_URL
+        value: https://api.openai.com/v1
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
+      - key: OCR_ENABLED
+        value: "true"
+      - key: MAX_UPLOAD_BYTES
+        value: "31457280"
+      - key: MAX_ORGANISATION_STORAGE_BYTES
+        value: "5368709120"
+      - key: ACCESS_TOKEN_MINUTES
+        value: "20"
+      - key: REFRESH_TOKEN_DAYS
+        value: "14"
+      - key: JWT_SECRET
+        generateValue: true
+
+services:
+  - type: web
+    name: grag-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    healthCheckPath: /api/v1/health
+    # Runs as the schema owner (MIGRATION_DATABASE_URL). Take a database backup first.
+    preDeployCommand: alembic upgrade head
+    autoDeploy: false
+    envVars:
+      - fromGroup: grag-shared
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: grag-redis
+          property: connectionString
+      - key: WEB_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: MIGRATION_DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PLATFORM_SUPER_ADMIN_EMAIL
+        sync: false
+      - key: NEO4J_URI
+        sync: false
+      - key: NEO4J_PASSWORD
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: EMBEDDING_MODEL
+        sync: false
+
+  - type: worker
+    name: grag-worker
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: ./apps/api
+    dockerCommand: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2
+    autoDeploy: false
+    envVars:
+      - fromGroup: grag-shared
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: grag-redis
+          property: connectionString
+      - key: WEB_ORIGIN
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: PLATFORM_SUPER_ADMIN_EMAIL
+        sync: false
+      - key: NEO4J_URI
+        sync: false
+      - key: NEO4J_PASSWORD
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: EMBEDDING_MODEL
+        sync: false
+
+  - type: keyvalue
+    name: grag-redis
+    region: frankfurt
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []   # private network only: reachable from grag-api and grag-worker

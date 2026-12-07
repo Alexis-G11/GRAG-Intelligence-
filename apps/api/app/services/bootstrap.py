@@ -70,16 +70,14 @@ def ensure_bootstrap_admin() -> None:
         full_name = settings.bootstrap_admin_name.strip()
         password = settings.bootstrap_admin_password
         if not email or not full_name or not password:
-            if settings.app_env.strip().lower() == "production":
-                logger.info(
-                    "No legacy bootstrap administrator configured. "
-                    "The configured first verified Supabase user can receive Platform Super Admin access."
-                )
-                return
-            raise RuntimeError(
-                "No Platform Super Administrator exists. Configure BOOTSTRAP_ADMIN_EMAIL, "
-                "BOOTSTRAP_ADMIN_NAME, and BOOTSTRAP_ADMIN_PASSWORD before starting the API."
+            # Supabase Auth is the identity provider. The account whose verified email
+            # matches PLATFORM_SUPER_ADMIN_EMAIL becomes Platform Super Admin on its
+            # first sign-in, so a legacy password-based bootstrap account is optional.
+            logger.info(
+                "No legacy bootstrap administrator configured. The verified Supabase user "
+                "matching PLATFORM_SUPER_ADMIN_EMAIL receives Platform Super Admin access on sign-in."
             )
+            return
 
         if not settings.platform_super_admin_email:
             raise RuntimeError(

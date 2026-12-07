@@ -8,7 +8,7 @@ from app.services.storage import ensure_bucket
 
 
 celery_app = Celery(
-    "grag_intelligence",
+    "grag",
     broker=settings.redis_url,
     backend=settings.redis_url,
     include=["app.workers.ingestion"],

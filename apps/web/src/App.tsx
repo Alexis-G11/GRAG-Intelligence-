@@ -5,6 +5,36 @@ import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, L
 const API = import.meta.env.VITE_API_URL ?? "";
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
+const NETWORK_MESSAGE = "We can't reach the GRAG server right now. Check your connection and try again in a moment.";
+
+// FastAPI returns `detail` as a string, or as a list of validation errors (HTTP 422).
+// Never pass an object to Error(), which would show "[object Object]".
+function apiErrorMessage(body: any, fallback: string): string {
+  const detail = body?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (Array.isArray(detail) && detail.length && typeof detail[0]?.msg === "string") {
+    return String(detail[0].msg).replace(/^Value error, /, "");
+  }
+  return fallback;
+}
+
+// Supabase Auth errors use msg, error_description or message, plus an error_code.
+function supabaseErrorMessage(data: any, fallback: string): string {
+  const code = String(data?.error_code ?? data?.code ?? "");
+  const text = String(data?.msg ?? data?.error_description ?? data?.message ?? "");
+  if (code === "over_email_send_rate_limit" || /rate limit/i.test(text)) return "Too many emails have been requested. Please wait a few minutes and try again.";
+  if (code === "email_not_confirmed" || /not confirmed/i.test(text)) return "Please confirm your email address first. Check your inbox for the confirmation link.";
+  if (code === "invalid_credentials" || /invalid login credentials/i.test(text)) return "Email or password is incorrect.";
+  if (code === "user_already_exists" || /already registered/i.test(text)) return "An account with this email already exists. Sign in or reset your password.";
+  if (code === "otp_expired") return "This link is invalid or has expired. Please request a new one.";
+  if (code === "same_password") return "Choose a password you have not used before.";
+  return text && text.length < 200 ? text : fallback;
+}
+
+function friendlyError(e: unknown, fallback: string): string {
+  if (e instanceof TypeError) return NETWORK_MESSAGE;
+  return e instanceof Error && e.message ? e.message : fallback;
+}
 type Role = "administrator" | "manager" | "analyst" | "viewer";
 type User = { id: string; email: string; full_name: string; role: Role; platform_role?: string; is_active: boolean; email_verified: boolean };
 type Doc = { id: string; filename: string; content_type: string; size_bytes: number; status: string; collection_id: string | null; created_at: string; processing_error?: string | null };
@@ -13,8 +43,8 @@ type Session = { access_token: string; expires_in: number; user: User };
 type Organisation = { id: string; name: string; slug: string; status: string; role: Role };
 const pages: { name: Page; icon: typeof LayoutDashboard; group: string }[] = [
   { name: "Overview", icon: LayoutDashboard, group: "WORKSPACE" }, { name: "Documents", icon: Files, group: "WORKSPACE" },
-  { name: "Search", icon: FileSearch, group: "WORKSPACE" }, { name: "AI Assistant", icon: Sparkles, group: "INTELLIGENCE" },
-  { name: "Knowledge Graph", icon: GitBranch, group: "INTELLIGENCE" }, { name: "Activity", icon: Activity, group: "ADMINISTRATION" },
+  { name: "Search", icon: FileSearch, group: "WORKSPACE" }, { name: "AI Assistant", icon: Sparkles, group: "INSIGHTS" },
+  { name: "Knowledge Graph", icon: GitBranch, group: "INSIGHTS" }, { name: "Activity", icon: Activity, group: "ADMINISTRATION" },
   { name: "Users & Access", icon: Users, group: "ADMINISTRATION" }, { name: "Settings", icon: Settings, group: "ADMINISTRATION" },
   { name: "Platform Admin", icon: ShieldCheck, group: "PLATFORM" },
 ];
@@ -27,7 +57,7 @@ async function establishSession(accessToken: string, refreshToken: string): Prom
     body: JSON.stringify({ refresh_token: refreshToken }),
   });
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.detail ?? "Could not establish a secure session.");
+  if (!response.ok) throw new Error(apiErrorMessage(data, "Could not establish a secure session."));
   return data.user as User;
 }
 
@@ -37,7 +67,8 @@ async function request(path: string, token: string, init: RequestInit = {}) {
     credentials: "include",
     headers: { ...(init.body instanceof FormData ? {} : { "Content-Type": "application/json" }), Authorization: "Bearer " + accessToken, ...(sessionStorage.getItem("grag-organisation-id") ? { "X-Organisation-ID": sessionStorage.getItem("grag-organisation-id")! } : {}), ...init.headers },
   });
-  let response = await send(token);
+  let response: Response;
+  try { response = await send(token); } catch { throw new Error(NETWORK_MESSAGE); }
   if (response.status === 401) {
     try {
       const refreshed = await fetch(API + "/api/v1/auth/session/refresh", {
@@ -60,7 +91,7 @@ async function request(path: string, token: string, init: RequestInit = {}) {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail ?? "Request failed (" + response.status + ")");
+    throw new Error(apiErrorMessage(body, "Request failed (" + response.status + ")"));
   }
   return response.status === 204 ? null : response.json();
 }
@@ -85,6 +116,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [authNotice, setAuthNotice] = useState("");
   const [recoveryToken, setRecoveryToken] = useState("");
+  const [recoveryType, setRecoveryType] = useState<"recovery" | "invite">("recovery");
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [organisationId, setOrganisationId] = useState(() => sessionStorage.getItem("grag-organisation-id") ?? "");
 
@@ -97,9 +129,18 @@ export default function App() {
     const accessToken = fragment.get("access_token");
     const refreshToken = fragment.get("refresh_token") ?? "";
     const authType = fragment.get("type");
+    const query = new URLSearchParams(window.location.search);
+    const linkError = fragment.get("error_description") ?? query.get("error_description");
+    if (linkError) {
+      window.history.replaceState({}, "", window.location.pathname);
+      const code = fragment.get("error_code") ?? query.get("error_code") ?? "";
+      setError(code === "otp_expired" ? "This email link is invalid or has expired. Please request a new one." : linkError);
+      return;
+    }
     if (!accessToken) return;
     window.history.replaceState({}, "", window.location.pathname);
-    if (authType === "recovery") {
+    if (authType === "recovery" || authType === "invite") {
+      setRecoveryType(authType);
       setRecoveryToken(accessToken);
       return;
     }
@@ -186,10 +227,10 @@ export default function App() {
         headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
         body: JSON.stringify({ email, password }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.msg ?? data.message ?? "Email or password is incorrect.");
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(supabaseErrorMessage(data, "Email or password is incorrect."));
       let profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
-      let profile = await profileResponse.json();
+      let profile = await profileResponse.json().catch(() => ({}));
       if (profileResponse.status === 409) {
         const legacyPassword = window.prompt("This email belongs to an existing GRAG account. Enter your previous GRAG password to securely link the account.");
         if (!legacyPassword) throw new Error("Account linking was cancelled. Your existing account has not been changed.");
@@ -206,14 +247,14 @@ export default function App() {
           body: JSON.stringify({ supabase_access_token: data.access_token }),
         });
         const linkResult = await linkResponse.json().catch(() => ({}));
-        if (!linkResponse.ok) throw new Error(linkResult.detail ?? "Could not link the existing account.");
+        if (!linkResponse.ok) throw new Error(apiErrorMessage(linkResult, "Could not link the existing account."));
         profileResponse = await fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + data.access_token } });
-        profile = await profileResponse.json();
+        profile = await profileResponse.json().catch(() => ({}));
       }
-      if (!profileResponse.ok) throw new Error(profile.detail ?? "Could not load your account.");
+      if (!profileResponse.ok) throw new Error(apiErrorMessage(profile, "Could not load your account."));
       const secureProfile = await establishSession(data.access_token, data.refresh_token);
       saveSession({ access_token: data.access_token, expires_in: data.expires_in, user: secureProfile });
-    } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
+    } catch (e) { setError(friendlyError(e, "Sign-in failed. Please try again.")); }
   }
 
   async function requestPasswordReset(email: string) {
@@ -225,7 +266,7 @@ export default function App() {
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
-      throw new Error(data.msg ?? data.message ?? "Could not request a password reset.");
+      throw new Error(supabaseErrorMessage(data, "Could not request a password reset."));
     }
   }
 
@@ -237,7 +278,7 @@ export default function App() {
       body: JSON.stringify({ password }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.msg ?? data.message ?? "Could not update your password.");
+    if (!response.ok) throw new Error(supabaseErrorMessage(data, "Could not update your password."));
     try {
       await fetch(API + "/api/v1/auth/session/logout", {
         method: "POST",
@@ -249,33 +290,33 @@ export default function App() {
     sessionStorage.removeItem("grag-organisation-id");
     setSession(null);
     setRecoveryToken("");
-    setAuthNotice("Your password has been updated. Sign in with your new password.");
+    setAuthNotice(recoveryType === "invite" ? "Your password is set. Sign in to open your workspace." : "Your password has been updated. Sign in with your new password.");
   }
 
   async function register(fullName: string, email: string, password: string) {
     setError("");
     setAuthNotice("");
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase Auth is not configured in the frontend environment.");
-    const response = await fetch(SUPABASE_URL + "/auth/v1/signup", {
+    const response = await fetch(SUPABASE_URL + "/auth/v1/signup?redirect_to=" + encodeURIComponent(window.location.origin), {
       method: "POST",
       headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
       body: JSON.stringify({ email, password, data: { full_name: fullName } }),
     });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.msg ?? data.message ?? "Account registration failed.");
+    if (!response.ok) throw new Error(supabaseErrorMessage(data, "Account registration failed."));
     setAuthNotice("Check your email and confirm your account. After confirmation, sign in and create your organisation workspace.");
   }
 
-  if (recoveryToken) return <PasswordReset onSubmit={completePasswordReset} />;
+  if (recoveryToken) return <PasswordReset invite={recoveryType === "invite"} onSubmit={completePasswordReset} />;
   if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} onForgotPassword={requestPasswordReset} />;
   const canManage = session.user.role === "administrator" || session.user.role === "manager";
   const canUpload = canManage || session.user.role === "analyst";
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><div className="brand-icon"><Boxes size={22} /></div><div><b>GRAG</b><small>INTELLIGENCE</small></div></div>
+        <div className="brand"><div className="brand-icon"><Boxes size={22} /></div><div><b>GRAG</b></div></div>
         <div className="workspace"><span>W</span><div><b>Workspace</b><small>Private deployment</small></div><ChevronDown size={15} /></div>
-        {["WORKSPACE", "INTELLIGENCE", "ADMINISTRATION", "PLATFORM"].map((group) => (
+        {["WORKSPACE", "INSIGHTS", "ADMINISTRATION", "PLATFORM"].map((group) => (
           <section className="nav-group" key={group}><label>{group}</label>
             {pages.filter((item) => item.group === group && (item.name !== "Users & Access" || session.user.role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin")).map(({ name, icon: Icon }) => (
               <button key={name} className={page === name ? "nav active" : "nav"} onClick={() => { setPage(name); setError(""); setNotice(""); }}><Icon size={17} />{name}</button>
@@ -298,7 +339,7 @@ export default function App() {
           {page === "Activity" && <Jobs token={session.access_token} onError={setError} />}
           {page === "Settings" && <SettingsPanel user={session.user} />}
           {page === "Platform Admin" && session.user.platform_role === "super_admin" && <PlatformPanel token={session.access_token} onError={setError} />}
-          <footer>GRAG Intelligence · Private by design · Connected knowledge</footer>
+          <footer>GRAG</footer>
         </div>
       </main>
     </div>
@@ -321,6 +362,7 @@ function Login({
   const [fullName, setFullName] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [localError, setLocalError] = useState("");
+  const [resetNotice, setResetNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   const passwordRules = [
@@ -354,7 +396,7 @@ function Login({
       setPassword("");
       setConfirmPassword("");
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : "Account registration failed.");
+      setLocalError(friendlyError(err, "Account registration failed."));
     } finally {
       setBusy(false);
     }
@@ -364,10 +406,10 @@ function Login({
     <div className="login-screen">
       <form className="login-card" onSubmit={submit}>
         <div className="brand-icon"><Boxes size={24}/></div>
-        <div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div>
+        <div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div>
         <h1>{mode === "login" ? "Welcome back." : "Create your account."}</h1>
         <p>{mode === "login" ? "Sign in to your organisation's knowledge workspace." : "Create an account to access your organisation's knowledge workspace."}</p>
-        {notice && <div className="alert success">{notice}</div>}
+        {(resetNotice || notice) && <div className="alert success">{resetNotice || notice}</div>}
         {(error || localError) && <div className="alert error">{localError || error}</div>}
         {mode === "register" && (
           <label>Full name
@@ -400,9 +442,9 @@ function Login({
         </button>
         {mode === "login" && (
           <button type="button" className="link" disabled={busy || !email.trim()} onClick={async () => {
-            setBusy(true); setLocalError("");
-            try { await onForgotPassword(email); setLocalError("If this address has an account, a password-reset email will be sent."); }
-            catch (err) { setLocalError(err instanceof Error ? err.message : "Could not request a password reset."); }
+            setBusy(true); setLocalError(""); setResetNotice("");
+            try { await onForgotPassword(email); setResetNotice("If this address has an account, a password-reset email is on its way."); }
+            catch (err) { setLocalError(friendlyError(err, "Could not request a password reset.")); }
             finally { setBusy(false); }
           }}>Forgot password?</button>
         )}
@@ -417,39 +459,39 @@ function Login({
             <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); }}>Back to Sign In</button>
           </div>
         )}
-        {mode === "login" && <small className="muted">API connection: {api}. New accounts must verify their email before signing in.</small>}
+        {api === "offline" && <small className="muted">We can't reach the GRAG server right now. Sign-in may not work until it is back.</small>}
       </form>
     </div>
   );
 }
 
-function PasswordReset({ onSubmit }: { onSubmit: (password: string) => Promise<void> }) {
+function PasswordReset({ invite = false, onSubmit }: { invite?: boolean; onSubmit: (password: string) => Promise<void> }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const valid = password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\\s]/.test(password);
+  const valid = password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\s]/.test(password);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError("");
     if (!valid || password !== confirmation) { setError("Use a strong password and make sure both entries match."); return; }
     setBusy(true);
     try { await onSubmit(password); }
-    catch (err) { setError(err instanceof Error ? err.message : "Password update failed."); }
+    catch (err) { setError(friendlyError(err, "Password update failed.")); }
     finally { setBusy(false); }
   }
   return <div className="login-screen"><form className="login-card" onSubmit={submit}>
-    <div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">ACCOUNT RECOVERY</div>
-    <h1>Choose a new password.</h1><p>Use at least 12 characters, including uppercase, lowercase, a number and a special character.</p>
+    <div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">{invite ? "WELCOME TO GRAG" : "ACCOUNT RECOVERY"}</div>
+    <h1>{invite ? "Set your password." : "Choose a new password."}</h1><p>Use at least 12 characters, including uppercase, lowercase, a number and a special character.</p>
     {error && <div className="alert error">{error}</div>}
     <label>New password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
     <label>Confirm new password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={confirmation} onChange={event=>setConfirmation(event.target.value)}/></label>
-    <button className="primary" disabled={busy || !valid || password!==confirmation}>{busy?"Updating…":"Update password"}</button>
+    <button className="primary" disabled={busy || !valid || password!==confirmation}>{busy?"Saving…":invite?"Set password":"Update password"}</button>
   </form></div>;
 }
 
 function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
-  return <><div className="eyebrow">PRIVATE DOCUMENT INTELLIGENCE</div><h1>Good work starts with <em>understanding.</em></h1><p className="intro">Search across your organisation's knowledge, connect information, and find answers hidden between documents.</p><div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br/>The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => onNavigate("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30}/></div><span className="bubble one"><Files/>Documents</span><span className="bubble two"><GitBranch/>Relationships</span><span className="bubble three"><Sparkles/>Insights</span></div></div><div className="section-title"><div><h3>Your workspace</h3><p>Open the library to upload and manage organisational files.</p></div><button className="link" onClick={() => onNavigate("Documents")}>Open library →</button></div><div className="stats"><div className="stat"><div>Document library<Files/></div><strong>Open</strong><small>Upload and track processing</small></div><div className="stat"><div>AI research<Sparkles/></div><strong>Ready</strong><small>Requires configured model provider</small></div><div className="stat"><div>Knowledge graph<GitBranch/></div><strong>Explore</strong><small>After documents are indexed</small></div><div className="stat"><div>Administration<Users/></div><strong>Manage</strong><small>Users and workspace roles</small></div></div></>;
+  return <><div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div><h1>Good work starts with <em>understanding.</em></h1><p className="intro">Search across your organisation's knowledge, connect information, and find answers hidden between documents.</p><div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br/>The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => onNavigate("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30}/></div><span className="bubble one"><Files/>Documents</span><span className="bubble two"><GitBranch/>Relationships</span><span className="bubble three"><Sparkles/>Insights</span></div></div><div className="section-title"><div><h3>Your workspace</h3><p>Open the library to upload and manage organisational files.</p></div><button className="link" onClick={() => onNavigate("Documents")}>Open library →</button></div><div className="stats"><div className="stat"><div>Document library<Files/></div><strong>Open</strong><small>Upload and track processing</small></div><div className="stat"><div>AI research<Sparkles/></div><strong>Ready</strong><small>Requires configured model provider</small></div><div className="stat"><div>Knowledge graph<GitBranch/></div><strong>Explore</strong><small>After documents are indexed</small></div><div className="stat"><div>Administration<Users/></div><strong>Manage</strong><small>Users and workspace roles</small></div></div></>;
 }
 
 function Documents({ token, canUpload, canManage, onNotice, onError }: { token: string; canUpload: boolean; canManage: boolean; onNotice: (v:string)=>void; onError:(v:string)=>void }) {
@@ -535,7 +577,7 @@ function PlatformPanel({token,onError}:{token:string;onError:(v:string)=>void}){
    try{await request("/platform/organisations/"+id+"/status",token,{method:"PATCH",body:JSON.stringify({status})});await load();}
    catch(e){onError((e as Error).message);}
  }
- return <><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Platform administration</h1><p className="intro">Manage organisations across the GRAG Intelligence platform. This area is separate from organisation workspaces.</p>{overview&&<div className="stats"><div className="stat"><div>Organisations<Boxes/></div><strong>{overview.organisations}</strong></div><div className="stat"><div>Users<Users/></div><strong>{overview.users}</strong></div><div className="stat"><div>Memberships<ShieldCheck/></div><strong>{overview.memberships}</strong></div><div className="stat"><div>Active workspaces<Activity/></div><strong>{overview.active_organisations}</strong></div></div>}<div className="panel"><div className="table-head"><h3>All organisations</h3><button className="secondary" onClick={load}>Refresh</button></div>{organisations.map(org=><div className="user-row" key={org.id}><div><b>{org.name}</b><small>{org.slug} · Owner: {org.created_by_email??"Unknown"}</small></div><span className={"pill "+org.status}>{org.status}</span><button className="danger-link" onClick={()=>setStatus(org.id,org.status==="active"?"suspended":"active")}>{org.status==="active"?"Suspend":"Reactivate"}</button></div>)}</div></>;
+ return <><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Platform administration</h1><p className="intro">Manage organisations across the GRAG platform. This area is separate from organisation workspaces.</p>{overview&&<div className="stats"><div className="stat"><div>Organisations<Boxes/></div><strong>{overview.organisations}</strong></div><div className="stat"><div>Users<Users/></div><strong>{overview.users}</strong></div><div className="stat"><div>Memberships<ShieldCheck/></div><strong>{overview.memberships}</strong></div><div className="stat"><div>Active workspaces<Activity/></div><strong>{overview.active_organisations}</strong></div></div>}<div className="panel"><div className="table-head"><h3>All organisations</h3><button className="secondary" onClick={load}>Refresh</button></div>{organisations.map(org=><div className="user-row" key={org.id}><div><b>{org.name}</b><small>{org.slug} · Owner: {org.created_by_email??"Unknown"}</small></div><span className={"pill "+org.status}>{org.status}</span><button className="danger-link" onClick={()=>setStatus(org.id,org.status==="active"?"suspended":"active")}>{org.status==="active"?"Suspend":"Reactivate"}</button></div>)}</div></>;
 }
 
 function SettingsPanel({user}:{user:User}){return <><div className="eyebrow">SYSTEM CONFIGURATION</div><h1>Settings</h1><p className="intro">Deployment settings are managed by the server operator.</p><div className="panel"><h3>Signed-in account</h3><p>{user.full_name} · {user.email}</p><p className="muted">Role: {user.role}</p><p className="muted">AI provider keys, database credentials and storage secrets are configured on the backend and are never exposed in this browser.</p></div></>;}

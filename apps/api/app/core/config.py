@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # Find the nearest repository/deployment .env without assuming a fixed container path.
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
 
-    app_name: str = "GRAG Intelligence"
+    app_name: str = "GRAG"
     app_env: str = "development"
     app_debug: bool = False
     web_origin: str = "http://localhost:5173"
@@ -110,11 +110,15 @@ def validate_runtime_configuration() -> None:
     if database.scheme != "postgresql+psycopg" or database_options.get("sslmode", [""])[0] not in {"require", "verify-ca", "verify-full"}:
         raise RuntimeError("DATABASE_URL must use the psycopg driver and require TLS in production")
     redis_endpoint = urlparse(settings.redis_url)
+    redis_host = redis_endpoint.hostname or ""
     if redis_endpoint.scheme != "rediss" and not (
         redis_endpoint.scheme == "redis"
-        and (redis_endpoint.hostname or "").endswith(".internal")
+        and (redis_host.endswith(".internal") or (redis_host and "." not in redis_host))
     ):
-        raise RuntimeError("REDIS_URL must use TLS, or a provider-private .internal network URL, in production")
+        raise RuntimeError(
+            "REDIS_URL must use TLS (rediss://), or a provider-private network URL "
+            "(a .internal host or a single-label host such as Render's red-xxxx), in production"
+        )
     if urlparse(settings.neo4j_uri).scheme not in {"neo4j+s", "bolt+s"}:
         raise RuntimeError("NEO4J_URI must use a TLS-enabled neo4j+s:// or bolt+s:// URI in production")
     if not settings.llm_base_url.startswith("https://"):

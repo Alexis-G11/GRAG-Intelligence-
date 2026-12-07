@@ -46,7 +46,7 @@ def create_admin(email: str, full_name: str) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="GRAG Intelligence administrative commands")
+    parser = argparse.ArgumentParser(description="GRAG administrative commands")
     sub = parser.add_subparsers(dest="command", required=True)
     admin = sub.add_parser("create-admin")
     admin.add_argument("--email", required=True)

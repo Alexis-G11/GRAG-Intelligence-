@@ -182,6 +182,26 @@ def search_graph_chunks(
             limit=limit,
         )
         seed_hits = [record.data() for record in records]
+        if len(seed_hits) < limit:
+            # The vector index is shared by all tenants, so its global top-K can be
+            # dominated by other organisations. Fall back to an exact, tenant-scoped
+            # similarity scan so a small organisation still gets its own results.
+            exact, _, _ = driver.execute_query(
+                "MATCH (d:Document {organisation_id:$organisation_id})-[:HAS_CHUNK]->(node:Chunk) "
+                "WHERE node.organisation_id=$organisation_id AND node.embedding IS NOT NULL "
+                "WITH d, node, vector.similarity.cosine(node.embedding, $embedding) AS score "
+                "RETURN node.id AS chunk_id, node.content AS content, node.page_number AS page_number, "
+                "d.id AS document_id, d.filename AS filename, score, 'vector_exact' AS retrieval_method "
+                "ORDER BY score DESC LIMIT $limit",
+                embedding=query_vector,
+                organisation_id=tenant_id,
+                limit=limit,
+            )
+            known = {hit["chunk_id"] for hit in seed_hits}
+            seed_hits += [
+                row for row in (record.data() for record in exact) if row["chunk_id"] not in known
+            ]
+            seed_hits = sorted(seed_hits, key=lambda row: float(row.get("score") or 0), reverse=True)[:limit]
         seed_ids = [hit["chunk_id"] for hit in seed_hits]
         if not seed_ids:
             return []
