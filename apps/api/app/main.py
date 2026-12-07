@@ -93,5 +93,5 @@ async def root() -> dict[str, str]:
     return {
         "name": settings.app_name,
         "status": "running",
-        "docs": "/docs",
+        "docs": "/docs" if not production_mode else "disabled",
     }
