@@ -238,6 +238,16 @@ export default function App() {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.msg ?? data.message ?? "Could not update your password.");
+    try {
+      await fetch(API + "/api/v1/auth/session/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: { Authorization: "Bearer " + recoveryToken, "X-GRAG-Session": "1" },
+      });
+    } catch { /* local sign-out still proceeds */ }
+    sessionStorage.removeItem("grag-session");
+    sessionStorage.removeItem("grag-organisation-id");
+    setSession(null);
     setRecoveryToken("");
     setAuthNotice("Your password has been updated. Sign in with your new password.");
   }
@@ -424,7 +434,7 @@ function PasswordReset({ onSubmit }: { onSubmit: (password: string) => Promise<v
     setError("");
     if (!valid || password !== confirmation) { setError("Use a strong password and make sure both entries match."); return; }
     setBusy(true);
-    try { await onSubmit(password); window.location.reload(); }
+    try { await onSubmit(password); }
     catch (err) { setError(err instanceof Error ? err.message : "Password update failed."); }
     finally { setBusy(false); }
   }
