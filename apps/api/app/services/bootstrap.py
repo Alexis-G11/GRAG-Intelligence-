@@ -1,13 +1,9 @@
 import logging
 
-from pydantic import ValidationError
 from sqlalchemy import select, text
 
-from app.core.config import settings
-from app.core.security import hash_password
 from app.db.session import SessionLocal
 from app.models import Organisation, OrganisationMembership, User
-from app.schemas.auth import RegisterRequest
 
 logger = logging.getLogger(__name__)
 
@@ -66,62 +62,11 @@ def ensure_bootstrap_admin() -> None:
             logger.info("Platform Super Administrator already exists. Workspace membership verified.")
             return
 
-        email = settings.bootstrap_admin_email.strip().lower()
-        full_name = settings.bootstrap_admin_name.strip()
-        password = settings.bootstrap_admin_password
-        if not email or not full_name or not password:
-            # Supabase Auth is the identity provider. The account whose verified email
-            # matches PLATFORM_SUPER_ADMIN_EMAIL becomes Platform Super Admin on its
-            # first sign-in, so a legacy password-based bootstrap account is optional.
-            logger.info(
-                "No legacy bootstrap administrator configured. The verified Supabase user "
-                "matching PLATFORM_SUPER_ADMIN_EMAIL receives Platform Super Admin access on sign-in."
-            )
-            return
-
-        if not settings.platform_super_admin_email:
-            raise RuntimeError(
-                "PLATFORM_SUPER_ADMIN_EMAIL must match BOOTSTRAP_ADMIN_EMAIL "
-                "so the bootstrap account is assigned the Platform Super Admin role."
-            )
-        if email != settings.platform_super_admin_email.strip().lower():
-            raise RuntimeError(
-                "BOOTSTRAP_ADMIN_EMAIL must match PLATFORM_SUPER_ADMIN_EMAIL. "
-                "The bootstrap account is reserved for the platform owner."
-            )
-
-        try:
-            payload = RegisterRequest(
-                email=email,
-                full_name=full_name,
-                password=password,
-            )
-        except ValidationError as exc:
-            raise RuntimeError(
-                "Bootstrap administrator configuration is invalid. "
-                "Check the email, name, and password requirements."
-            ) from exc
-
-        existing_user = db.scalar(
-            select(User.id).where(User.email == str(payload.email))
+        # Supabase Auth is the only identity provider. The verified Supabase user
+        # whose email matches PLATFORM_SUPER_ADMIN_EMAIL receives Platform Super
+        # Admin access on first sign-in; this function then adds the default
+        # workspace membership on the next start.
+        logger.info(
+            "No Platform Super Administrator yet. Sign in through Supabase with "
+            "PLATFORM_SUPER_ADMIN_EMAIL to create it."
         )
-        if existing_user is not None:
-            raise RuntimeError(
-                "The configured platform bootstrap email already belongs to an account, "
-                "but that account is not a Platform Super Administrator. "
-                "Link and promote the existing account through the verified Supabase identity flow."
-            )
-
-        administrator = User(
-            email=str(payload.email).lower(),
-            full_name=payload.full_name,
-            password_hash=hash_password(payload.password),
-            role="administrator",
-            platform_role="super_admin",
-            is_active=True,
-            email_verified=True,
-        )
-        db.add(administrator)
-        db.flush()
-        _ensure_default_workspace_membership(db, administrator)
-        logger.info("Platform Super Administrator created and assigned to the platform workspace.")
