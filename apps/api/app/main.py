@@ -40,13 +40,31 @@ async def lifespan(_app: FastAPI):
     yield
 
 
+production_mode = settings.app_env.strip().lower() == "production"
+
 app = FastAPI(
     title=settings.app_name,
     version="0.1.0",
     description="Private, self-hosted GraphRAG document intelligence API",
     lifespan=lifespan,
+    docs_url=None if production_mode else "/docs",
+    redoc_url=None if production_mode else "/redoc",
+    openapi_url=None if production_mode else "/openapi.json",
     telemetry={"logs": False},
 )
+
+@app.middleware("http")
+async def add_security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = response.headers.get("Cache-Control", "no-store")
+    if production_mode:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,
