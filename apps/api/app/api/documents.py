@@ -91,8 +91,11 @@ def _validate_upload(file: UploadFile, content: bytes) -> str:
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 required_member = "word/document.xml" if suffix == "docx" else "xl/workbook.xml"
+                members = archive.infolist()
                 if required_member not in archive.namelist():
                     raise ValueError("Missing expected Office document part")
+                if len(members) > 10_000 or sum(item.file_size for item in members) > 150 * 1024 * 1024:
+                    raise ValueError("Office document expands beyond safe processing limits")
                 if archive.testzip() is not None:
                     raise ValueError("Corrupt Office document archive")
         except (zipfile.BadZipFile, ValueError, OSError):
