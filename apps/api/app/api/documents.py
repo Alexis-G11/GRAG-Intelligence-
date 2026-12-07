@@ -7,26 +7,15 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
+from app.core.config import settings
 from app.models import User
 from app.services.documents import create_document, delete_document_record, get_document, list_documents
 from app.services.graph import delete_document_graph
 from app.services.storage import delete_object, store_upload
+from app.services.upload_validation import validate_upload_content
 from app.workers.ingestion import ingest_document
 
 router = APIRouter(prefix="/documents", tags=["documents"])
-ALLOWED_TYPES = {
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/msword",
-    "text/plain",
-    "text/markdown",
-    "text/html",
-    "text/csv",
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-}
-MAX_FILE_SIZE = 30 * 1024 * 1024
-
-
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
@@ -44,29 +33,23 @@ class BulkUploadItem(BaseModel):
     error: str | None = None
 
 
-def _validate_upload(file: UploadFile, content: bytes) -> str:
-    content_type = file.content_type or "application/octet-stream"
-    suffix = (file.filename or "").lower().rsplit(".", 1)[-1]
-    allowed_extensions = {"pdf", "docx", "txt", "md", "html", "htm", "csv", "xlsx"}
-    if suffix not in allowed_extensions:
-        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {file.filename}")
-    if content_type not in ALLOWED_TYPES and content_type != "application/octet-stream":
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {file.filename}")
-    if not content:
-        raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
-    if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {file.filename}")
-    return content_type
+def _validate_upload(file: UploadFile, content: bytes) -> tuple[str, str]:
+    return validate_upload_content(
+        file.filename,
+        file.content_type,
+        content,
+        settings.max_upload_bytes,
+    )
 
 
 def _save_one(db: Session, file: UploadFile, content: bytes, collection_id: UUID | None, user: User):
-    content_type = _validate_upload(file, content)
+    filename, content_type = _validate_upload(file, content)
     key = None
     try:
-        key, checksum = store_upload(file.filename or "document", content)
+        key, checksum = store_upload(filename, content)
         return create_document(
             db,
-            filename=file.filename or "document",
+            filename=filename,
             content_type=content_type,
             storage_key=key,
             checksum=checksum,
@@ -95,7 +78,7 @@ async def upload_document(
     file: Annotated[UploadFile, File()],
     collection_id: Annotated[UUID | None, Form()] = None,
 ):
-    content = await file.read(MAX_FILE_SIZE + 1)
+    content = await file.read(settings.max_upload_bytes + 1)
     try:
         document = _save_one(db, file, content, collection_id, user)
         try:
@@ -125,7 +108,7 @@ async def bulk_upload(
         raise HTTPException(status_code=413, detail="Maximum 50 files per batch")
     results = []
     for file in files:
-        content = await file.read(MAX_FILE_SIZE + 1)
+        content = await file.read(settings.max_upload_bytes + 1)
         try:
             document = _save_one(db, file, content, collection_id, user)
             try:
