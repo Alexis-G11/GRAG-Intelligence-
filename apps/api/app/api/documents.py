@@ -106,7 +106,7 @@ def _validate_upload(file: UploadFile, content: bytes) -> str:
             content.decode("utf-8-sig")
         except UnicodeDecodeError:
             raise HTTPException(status_code=415, detail=f"File must contain valid UTF-8 text: {filename}")
-        if b"\\x00" in content:
+        if b"\x00" in content:
             raise HTTPException(status_code=415, detail=f"Binary content is not allowed: {filename}")
     return content_type
 
