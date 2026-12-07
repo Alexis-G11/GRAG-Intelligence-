@@ -55,7 +55,6 @@ def register(payload: RegisterRequest, request: Request, db: DbSession):
         )
 
     email = str(payload.email).lower()
-    enforce_rate_limit("auth-register", email, limit=5, window_seconds=3600)
     generic_message = "If this email can be registered, a verification link will be sent shortly."
     if db.scalar(select(User).where(User.email == email)):
         return RegisterResponse(message=generic_message)
@@ -148,7 +147,6 @@ def issue_session(db: Session, user: User) -> TokenResponse:
 @router.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, request: Request, db: DbSession):
     apply_auth_rate_limit(request, action="login", identity=str(payload.email))
-    enforce_rate_limit("auth-login", str(payload.email), limit=10, window_seconds=900)
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
