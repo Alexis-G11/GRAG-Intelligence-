@@ -30,7 +30,7 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 ### Supabase
 - Create a Supabase project and enable email/password authentication with email confirmation.
 - Set the Supabase Auth Site URL and allowed redirect URLs to the exact deployed frontend origin (and the local Vite origin for development).
-- Copy the PostgreSQL connection string and set it as `DATABASE_URL` on both Render services.
+- Copy the PostgreSQL connection string and set it as `DATABASE_URL` on both Render services. Use the psycopg SQLAlchemy URL (the API normalizes standard `postgresql://` URLs) and require TLS with `sslmode=require`. Production also requires a TLS Redis URL (`rediss://`, or the provider's private `.internal` URL), a TLS Neo4j URI (`neo4j+s://` or `bolt+s://`), and HTTPS for the LLM endpoint.
 - Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET` on both Render services. Configure `PLATFORM_SUPER_ADMIN_EMAIL` to the verified email reserved for the platform owner.
 - Create a private Storage bucket named `grag-documents`, or allow the API startup routine to create it using the service-role key.
 - Never expose the service-role key to the browser or a `VITE_` variable.
