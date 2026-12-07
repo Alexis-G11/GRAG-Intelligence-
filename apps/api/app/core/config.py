@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     supabase_service_role_key: str = ""
     supabase_storage_bucket: str = "grag-documents"
     max_upload_bytes: int = 30 * 1024 * 1024
+    max_organisation_storage_bytes: int = 5 * 1024 * 1024 * 1024
     jwt_secret: str = "replace-this-development-secret-before-deployment"
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 20
