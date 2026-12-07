@@ -28,6 +28,12 @@ The API uses local PostgreSQL in Docker by default. For local testing against Su
 
 PDF extraction prefers embedded text. When a page has no usable text layer, OCR runs automatically when `OCR_ENABLED=true` (the default). The API rasterizes only those pages and uses Tesseract at 180 DPI. To bound processing time, each page has a 20-second OCR timeout and no more than 50 pages per document are OCR-processed. Split larger scanned PDFs into smaller files. The Docker image installs the Tesseract executable; local API development also requires Tesseract to be installed. Set `OCR_ENABLED=false` to disable OCR.
 
+## Document upload validation
+
+The API accepts PDF, DOCX, XLSX, TXT, Markdown, HTML, and CSV files. It does not rely on the browser-provided MIME type alone: PDFs must contain a PDF header, Office files must be valid OOXML ZIP containers with the expected document/workbook parts, and text formats are checked for binary NUL bytes. The stored filename is reduced to a safe basename and the MIME type is set from the validated extension.
+
+Each file is capped by `MAX_UPLOAD_BYTES` (30 MiB by default). DOCX/XLSX archives are also bounded to 5,000 entries and 150 MiB expanded size to reduce archive-bomb risk. The private Supabase Storage bucket's file-size limit should be kept at least as high as `MAX_UPLOAD_BYTES`; the default bucket created by the API is 30 MB.
+
 ## Hosted deployment
 
 ### Supabase
