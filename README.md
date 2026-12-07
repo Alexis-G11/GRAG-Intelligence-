@@ -74,6 +74,10 @@ See `.env.example`. Production secrets must be set in the hosting providers' sec
 - For a Docker Compose deployment, copy `.env.example` to `.env`, configure every required secret and service URL, then run `bash scripts/install.sh`. The script validates Compose configuration, creates a PostgreSQL dump, explicitly applies Alembic migrations, and only then starts the API and worker.
 - Keep release archives and database backups outside the application container and maintain an independent off-site backup.
 
+## Ingestion queue failures
+
+An uploaded document is saved before its ingestion task is sent to Celery. If the broker is unavailable, the document remains in the `queued` state and the API records a visible processing error on the document and ingestion-job record. The Documents page and Activity page display that error. Once the worker queue is available again, an administrator, manager, or analyst can retry the document through `POST /api/v1/ingestion/{document_id}/retry`.
+
 ## Release checks
 
 Before production, pause the Celery worker and drain or discard old queued ingestion tasks before applying the tenancy migration. Run the migration on a verified backup, then use **Reindex workspace** once per legacy organisation so existing Neo4j documents and chunks receive tenant labels. Validate Supabase signup/confirmation/login/invitation, test two organisations with deliberately overlapping document and entity names, verify PostgreSQL/Neo4j/storage isolation, test worker retries and deletion, inspect CI results, configure TLS/CORS/secrets, and perform restore drills. The tenancy migration must not be applied until the complete application batch and tests have been reviewed. A successful frontend build alone does not establish production readiness.
