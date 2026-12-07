@@ -26,7 +26,7 @@ def upsert_document_chunks(document: dict, chunks: list[dict]) -> None:
         driver.execute_query(
             "MERGE (d:Document {id: $id}) SET d.filename=$filename, d.checksum=$checksum "
             "WITH d UNWIND $chunks AS item MERGE (c:Chunk {id:item.id}) "
-            "SET c.ordinal=item.ordinal, c.page_number=item.page_number, c.content=item.content, c.embedding=item.embedding "
+            "SET c.document_id=$id, c.ordinal=item.ordinal, c.page_number=item.page_number, c.content=item.content, c.embedding=item.embedding "
             "MERGE (d)-[:HAS_CHUNK]->(c)",
             id=document["id"], filename=document["filename"], checksum=document["checksum"], chunks=chunks,
         )
@@ -53,8 +53,52 @@ def upsert_extracted_knowledge(document_id: str, chunk_id: str, extraction: dict
 
 
 def delete_document_graph(document_id: str) -> None:
+    """Remove every graph artifact owned by a document without harming shared entities.
+
+    The Document -> Chunk relationship is the source of truth for chunk ownership.
+    Relationship records carry source_document so re-indexing cannot leave stale
+    cross-document edges behind.
+    """
     with get_driver() as driver:
-        driver.execute_query("MATCH (d:Document {id:$id}) DETACH DELETE d", id=document_id)
+        # Remove only relationships extracted from this document first. The same
+        # entity nodes may be referenced by other documents and must be retained.
+        driver.execute_query(
+            "MATCH ()-[r:RELATED_TO {source_document: $id}]-() DELETE r",
+            id=document_id,
+        )
+        # Delete the document's chunks as well as the document node. DETACH DELETE
+        # is required because chunks also point to shared Entity nodes via MENTIONS.
+        driver.execute_query(
+            "MATCH (d:Document {id: $id})-[:HAS_CHUNK]->(c:Chunk) DETACH DELETE c",
+            id=document_id,
+        )
+        # Newer chunks also carry document_id; this catches chunks if the ownership
+        # edge was partially removed by an interrupted/older indexing operation.
+        driver.execute_query(
+            "MATCH (c:Chunk {document_id: $id}) DETACH DELETE c",
+            id=document_id,
+        )
+        driver.execute_query(
+            "MATCH (d:Document {id: $id}) DETACH DELETE d",
+            id=document_id,
+        )
+        # Earlier releases deleted Document nodes without deleting their Chunk
+        # nodes. Such chunks have no ownership edge and must not remain in the
+        # vector index or graph-expansion paths.
+        driver.execute_query(
+            "MATCH (c:Chunk) "
+            "WHERE NOT EXISTS { MATCH (:Document)-[:HAS_CHUNK]->(c) } "
+            "DETACH DELETE c"
+        )
+        # Prune only entities that have no remaining document/chunk evidence or
+        # relationships. Shared knowledge from other documents is preserved.
+        driver.execute_query(
+            "MATCH (e:Entity) "
+            "WHERE NOT EXISTS { MATCH (:Chunk)-[:MENTIONS]->(e) } "
+            "AND NOT EXISTS { MATCH (:Document)-[:CONTAINS_ENTITY]->(e) } "
+            "AND NOT EXISTS { MATCH (e)-[:RELATED_TO]-() } "
+            "DELETE e"
+        )
 
 
 def graph_overview(limit: int = 250) -> dict:
