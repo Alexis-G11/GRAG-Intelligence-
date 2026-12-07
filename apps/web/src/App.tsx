@@ -12,9 +12,8 @@ const NETWORK_MESSAGE = "We can't reach the GRAG server right now. Check your co
 function apiErrorMessage(body: any, fallback: string): string {
   const detail = body?.detail;
   if (typeof detail === "string" && detail.trim()) return detail;
-  if (Array.isArray(detail) && detail.length && typeof detail[0]?.msg === "string") {
-    return String(detail[0].msg).replace(/^Value error, /, "");
-  }
+  // Validation errors (HTTP 422) are technical, e.g. "String should have at least 20
+  // characters"; show the caller's plain-language message instead.
   return fallback;
 }
 
@@ -91,7 +90,7 @@ async function request(path: string, token: string, init: RequestInit = {}) {
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(apiErrorMessage(body, "Request failed (" + response.status + ")"));
+    throw new Error(apiErrorMessage(body, response.status === 422 ? "Some of the information was not accepted. Please check it and try again." : "Something went wrong (" + response.status + "). Please try again."));
   }
   return response.status === 204 ? null : response.json();
 }
