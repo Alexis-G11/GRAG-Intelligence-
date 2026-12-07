@@ -138,3 +138,27 @@ def apply_auth_rate_limit(
             detail="Authentication is temporarily unavailable. Please try again shortly.",
             headers={"Retry-After": "5"},
         ) from exc
+
+
+def enforce_rate_limit(scope: str, identifier: str, limit: int, window_seconds: int) -> None:
+    """Backward-compatible limiter for organisation-scoped legacy routes."""
+    try:
+        consume_rate_limit(
+            scope=f"legacy:{scope}",
+            identity=identifier,
+            max_requests=limit,
+            window_seconds=window_seconds,
+        )
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many attempts. Please wait before trying again.",
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
+    except RateLimitUnavailable as exc:
+        if settings.app_env.strip().lower() == "production":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Security controls are temporarily unavailable. Please try again shortly.",
+                headers={"Retry-After": "5"},
+            ) from exc

@@ -1,0 +1,31 @@
+name: Versioned Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build source archive and SHA-256 checksum
+        run: bash scripts/build-release.sh "${GITHUB_REF_NAME}"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/releases/grag-intelligence-${GITHUB_REF_NAME}.tar.gz" \
+            "dist/releases/grag-intelligence-${GITHUB_REF_NAME}.tar.gz.sha256" \
+            --title "GRAG Intelligence ${GITHUB_REF_NAME}" \
+            --generate-notes

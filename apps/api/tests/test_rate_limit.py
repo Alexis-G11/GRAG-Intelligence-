@@ -2,6 +2,7 @@ import hashlib
 
 import pytest
 from fastapi import HTTPException
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
 
 from app.core import rate_limit
@@ -145,3 +146,49 @@ def test_enforce_auth_rate_limits_falls_back_to_direct_client_without_edge_heade
     rate_limit.enforce_auth_rate_limits(request, action="login")
 
     assert captured[0]["identity"] == "192.0.2.22"
+
+
+class LegacyFakeRedis:
+    result = [1, 60]
+    error = None
+    closed = False
+
+    @classmethod
+    def from_url(cls, *_args, **_kwargs):
+        return cls()
+
+    def eval(self, *_args):
+        if self.error:
+            raise self.error
+        return self.result
+
+    def close(self):
+        type(self).closed = True
+
+
+def test_rate_limit_allows_requests_under_limit(monkeypatch):
+    LegacyFakeRedis.result = [3, 60]
+    LegacyFakeRedis.error = None
+    monkeypatch.setattr(rate_limit, "Redis", LegacyFakeRedis)
+    rate_limit.enforce_rate_limit("test", "user@example.com", limit=5, window_seconds=60)
+    assert LegacyFakeRedis.closed
+
+
+def test_rate_limit_rejects_requests_over_limit(monkeypatch):
+    LegacyFakeRedis.result = [6, 42]
+    LegacyFakeRedis.error = None
+    monkeypatch.setattr(rate_limit, "Redis", LegacyFakeRedis)
+    with pytest.raises(HTTPException) as error:
+        rate_limit.enforce_rate_limit("test", "user@example.com", limit=5, window_seconds=60)
+    assert error.value.status_code == 429
+    assert error.value.headers["Retry-After"] == "42"
+
+
+def test_rate_limit_fails_closed_in_production(monkeypatch):
+    LegacyFakeRedis.error = RedisConnectionError("redis unavailable")
+    monkeypatch.setattr(rate_limit, "Redis", LegacyFakeRedis)
+    monkeypatch.setattr(rate_limit.settings, "app_env", "production")
+    with pytest.raises(HTTPException) as error:
+        rate_limit.enforce_rate_limit("test", "user@example.com", limit=5, window_seconds=60)
+    assert error.value.status_code == 503
+    assert LegacyFakeRedis.closed

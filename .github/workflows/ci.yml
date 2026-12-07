@@ -1,18 +1,41 @@
 name: CI
 on:
   push:
-    branches: [main, foundation/local-deployment, 'engineering/**']
+    branches: [main, foundation/local-deployment, 'engineering/**', feature/supabase-multitenancy]
   pull_request:
-    branches: [main]
+    branches: [main, feature/supabase-multitenancy]
 jobs:
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: grag
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d grag"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://grag_app:grag_app@localhost:5432/grag
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install -e '.[dev]'
+      - run: pip install -e '.[dev]' pip-audit
+        working-directory: apps/api
+      - run: pip-audit --skip-editable
+        working-directory: apps/api
+      - run: PGPASSWORD=postgres psql -h localhost -U postgres -d grag -c "CREATE ROLE grag_app LOGIN PASSWORD 'grag_app' NOSUPERUSER NOBYPASSRLS; GRANT ALL ON SCHEMA public TO grag_app;"
+      - run: python -m alembic heads
+        working-directory: apps/api
+      - run: python -m alembic upgrade head
         working-directory: apps/api
       - run: pytest
         working-directory: apps/api
@@ -23,7 +46,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm audit --audit-level=high
         working-directory: apps/web
       - run: npm run build
         working-directory: apps/web
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API and worker image
+        run: docker build -t grag-intelligence-api:ci ./apps/api

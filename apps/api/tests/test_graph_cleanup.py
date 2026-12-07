@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from app.services import graph
 
 
@@ -15,19 +17,23 @@ class FakeDriver:
         self.queries.append((query, parameters))
 
 
-def test_delete_document_graph_removes_owned_data_and_prunes_orphans(monkeypatch):
+def test_delete_document_graph_cleans_only_the_requested_tenant(monkeypatch):
     driver = FakeDriver()
     monkeypatch.setattr(graph, "get_driver", lambda: driver)
+    organisation_id = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 
-    graph.delete_document_graph("document-123")
+    graph.delete_document_graph(organisation_id, "document-123")
 
-    assert len(driver.queries) == 6
+    assert len(driver.queries) == 5
+    assert all(
+        params.get("organisation_id") == str(organisation_id)
+        for _query, params in driver.queries
+    )
     assert "RELATED_TO" in driver.queries[0][0]
-    assert driver.queries[0][1] == {"id": "document-123"}
+    assert "source_document" in driver.queries[0][0]
     assert "HAS_CHUNK" in driver.queries[1][0]
-    assert "document_id" in driver.queries[2][0]
-    assert "Document {id: $id}" in driver.queries[3][0]
+    assert "Document" in driver.queries[2][0]
+    assert "NOT EXISTS" in driver.queries[3][0]
+    assert "Chunk" in driver.queries[3][0]
     assert "NOT EXISTS" in driver.queries[4][0]
-    assert "Chunk" in driver.queries[4][0]
-    assert "HAS_CHUNK" in driver.queries[4][0]
-    assert "NOT EXISTS" in driver.queries[5][0]
+    assert "Entity" in driver.queries[4][0]

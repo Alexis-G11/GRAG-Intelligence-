@@ -1,6 +1,12 @@
-from app.core.security import hash_password, verify_password, create_access_token, hash_refresh_token
 import jwt
+
 from app.core.config import settings
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    hash_refresh_token,
+    verify_password,
+)
 
 
 def test_password_hash_verifies_and_is_not_plaintext():

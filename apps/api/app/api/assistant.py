@@ -1,14 +1,16 @@
-from typing import Annotated
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from app.api.deps import CurrentUser
+
+from app.api.deps import CurrentOrganisation, CurrentUser
 from app.services.assistant import answer_question
 from app.services.llm import LLMNotConfigured
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=4000)
+
 
 class SourceOut(BaseModel):
     label: str
@@ -18,16 +20,25 @@ class SourceOut(BaseModel):
     chunk_id: str
     content: str
 
+
 class AskResponse(BaseModel):
     answer: str
     insufficient_evidence: bool
     sources: list[SourceOut]
 
+
 @router.post("/ask", response_model=AskResponse)
-def ask(payload: AskRequest, _user: CurrentUser):
+def ask(
+    payload: AskRequest,
+    _user: CurrentUser,
+    context: CurrentOrganisation,
+):
     try:
-        return answer_question(payload.question.strip())
+        return answer_question(context.id, payload.question.strip())
     except LLMNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="The assistant could not complete the request. Check AI provider and graph services.") from exc
+        raise HTTPException(
+            status_code=503,
+            detail="The assistant could not complete the request. Check AI provider and graph services.",
+        ) from exc
