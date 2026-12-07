@@ -76,7 +76,7 @@ def test_consume_rate_limit_fails_closed_when_redis_is_unavailable(monkeypatch):
 
 
 def test_api_rate_limit_returns_429_and_retry_after(monkeypatch):
-    def exceed(**_kwargs):
+    def exceed(_request, **_kwargs):
         raise rate_limit.RateLimitExceeded(17)
 
     monkeypatch.setattr(rate_limit, "enforce_auth_rate_limits", exceed)
@@ -92,7 +92,7 @@ def test_api_rate_limit_returns_429_and_retry_after(monkeypatch):
 
 
 def test_api_rate_limit_returns_503_when_redis_is_unavailable(monkeypatch):
-    def unavailable(**_kwargs):
+    def unavailable(_request, **_kwargs):
         raise rate_limit.RateLimitUnavailable
 
     monkeypatch.setattr(rate_limit, "enforce_auth_rate_limits", unavailable)
