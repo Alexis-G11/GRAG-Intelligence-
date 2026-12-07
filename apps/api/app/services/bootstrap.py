@@ -52,12 +52,18 @@ def ensure_bootstrap_admin() -> None:
             {"lock_id": BOOTSTRAP_LOCK_ID},
         )
 
-        existing_admin = db.scalar(
-            select(User).where(User.role == "administrator").order_by(User.created_at).limit(1)
+        # Platform bootstrap is independent of organisation-level administrator
+        # memberships. A customer organisation admin must never suppress creation
+        # of the configured platform owner account.
+        existing_platform_admin = db.scalar(
+            select(User)
+            .where(User.platform_role == "super_admin")
+            .order_by(User.created_at)
+            .limit(1)
         )
-        if existing_admin is not None:
-            _ensure_default_workspace_membership(db, existing_admin)
-            logger.info("Bootstrap administrator already exists. Workspace membership verified.")
+        if existing_platform_admin is not None:
+            _ensure_default_workspace_membership(db, existing_platform_admin)
+            logger.info("Platform Super Administrator already exists. Workspace membership verified.")
             return
 
         email = settings.bootstrap_admin_email.strip().lower()
@@ -67,12 +73,23 @@ def ensure_bootstrap_admin() -> None:
             if settings.app_env.strip().lower() == "production":
                 logger.info(
                     "No legacy bootstrap administrator configured. "
-                    "The first verified Supabase user can create an organisation workspace."
+                    "The configured first verified Supabase user can receive Platform Super Admin access."
                 )
                 return
             raise RuntimeError(
-                "No administrator exists. Configure BOOTSTRAP_ADMIN_EMAIL, "
+                "No Platform Super Administrator exists. Configure BOOTSTRAP_ADMIN_EMAIL, "
                 "BOOTSTRAP_ADMIN_NAME, and BOOTSTRAP_ADMIN_PASSWORD before starting the API."
+            )
+
+        if not settings.platform_super_admin_email:
+            raise RuntimeError(
+                "PLATFORM_SUPER_ADMIN_EMAIL must match BOOTSTRAP_ADMIN_EMAIL "
+                "so the bootstrap account is assigned the Platform Super Admin role."
+            )
+        if email != settings.platform_super_admin_email.strip().lower():
+            raise RuntimeError(
+                "BOOTSTRAP_ADMIN_EMAIL must match PLATFORM_SUPER_ADMIN_EMAIL. "
+                "The bootstrap account is reserved for the platform owner."
             )
 
         try:
@@ -92,24 +109,21 @@ def ensure_bootstrap_admin() -> None:
         )
         if existing_user is not None:
             raise RuntimeError(
-                "The configured bootstrap email already belongs to another account, "
-                "but no administrator exists. Resolve this conflict before starting the API."
+                "The configured platform bootstrap email already belongs to an account, "
+                "but that account is not a Platform Super Administrator. "
+                "Link and promote the existing account through the verified Supabase identity flow."
             )
 
-        is_platform_admin = (
-            settings.platform_super_admin_email
-            and email == settings.platform_super_admin_email.strip().lower()
-        )
         administrator = User(
             email=str(payload.email).lower(),
             full_name=payload.full_name,
             password_hash=hash_password(payload.password),
             role="administrator",
-            platform_role="super_admin" if is_platform_admin else "user",
+            platform_role="super_admin",
             is_active=True,
             email_verified=True,
         )
         db.add(administrator)
         db.flush()
         _ensure_default_workspace_membership(db, administrator)
-        logger.info("Bootstrap administrator created and assigned to the default workspace.")
+        logger.info("Platform Super Administrator created and assigned to the platform workspace.")
