@@ -138,6 +138,7 @@ def test_enforce_auth_rate_limits_falls_back_to_direct_client_without_edge_heade
     )
     request = Request({
         "type": "http",
+        "headers": [],
         "client": ("192.0.2.22", 1234),
     })
 
