@@ -59,6 +59,10 @@ Set the project root to `apps/web`, build with `npm run build`, and publish `dis
 
 See `.env.example`. Production secrets must be set in the hosting providers' secret/environment-variable dashboards, not committed to Git.
 
+## Ingestion queue failures
+
+An uploaded document is saved before its ingestion task is sent to Celery. If the broker is unavailable, the document remains in the `queued` state and the API records a visible processing error on the document and ingestion-job record. The Documents page and Activity page display that error. Once the worker queue is available again, an administrator, manager, or analyst can retry the document through `POST /api/v1/ingestion/{document_id}/retry`.
+
 ## Release checks
 
 Before using real company documents, verify database migrations, login and role permissions, private object upload/download/delete, OCR and document extraction, background job retries, graph indexing, vector and keyword retrieval, answer citations, tenant/data access boundaries, backups, and production CORS. A successful frontend build alone does not establish production readiness.
