@@ -1,4 +1,6 @@
 import logging
+import io
+import zipfile
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
@@ -58,18 +60,50 @@ class BulkUploadItem(BaseModel):
 
 
 def _validate_upload(file: UploadFile, content: bytes) -> str:
-    content_type = file.content_type or "application/octet-stream"
-    suffix = (file.filename or "").lower().rsplit(".", 1)[-1]
+    filename = file.filename or "document"
+    content_type = (file.content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+    suffix = filename.lower().rsplit(".", 1)[-1] if "." in filename else ""
 
-    allowed_extensions = {"pdf", "docx", "txt", "md", "html", "htm", "csv", "xlsx"}
-    if suffix not in allowed_extensions:
-        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {file.filename}")
-    if content_type not in ALLOWED_TYPES and content_type != "application/octet-stream":
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {file.filename}")
+    expected_types = {
+        "pdf": {"application/pdf"},
+        "docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+        "txt": {"text/plain"},
+        "md": {"text/markdown", "text/plain"},
+        "html": {"text/html"},
+        "htm": {"text/html"},
+        "csv": {"text/csv", "application/csv", "text/plain"},
+        "xlsx": {"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+    }
+    if suffix not in expected_types:
+        raise HTTPException(status_code=415, detail=f"Unsupported file extension: {filename}")
     if not content:
-        raise HTTPException(status_code=400, detail=f"Empty file: {file.filename}")
+        raise HTTPException(status_code=400, detail=f"Empty file: {filename}")
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {file.filename}")
+        raise HTTPException(status_code=413, detail=f"File exceeds 30 MB: {filename}")
+    if content_type not in expected_types[suffix] and content_type != "application/octet-stream":
+        raise HTTPException(status_code=415, detail=f"File type does not match its extension: {filename}")
+
+    # Do not trust the browser-supplied MIME type. Verify container formats and
+    # ensure text uploads are actually decodable text before storing them.
+    if suffix == "pdf" and not content.startswith(b"%PDF-"):
+        raise HTTPException(status_code=415, detail=f"Invalid PDF file: {filename}")
+    if suffix in {"docx", "xlsx"}:
+        try:
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                required_member = "word/document.xml" if suffix == "docx" else "xl/workbook.xml"
+                if required_member not in archive.namelist():
+                    raise ValueError("Missing expected Office document part")
+                if archive.testzip() is not None:
+                    raise ValueError("Corrupt Office document archive")
+        except (zipfile.BadZipFile, ValueError, OSError):
+            raise HTTPException(status_code=415, detail=f"Invalid Office document: {filename}")
+    if suffix in {"txt", "md", "html", "htm", "csv"}:
+        try:
+            content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            raise HTTPException(status_code=415, detail=f"File must contain valid UTF-8 text: {filename}")
+        if b"\\x00" in content:
+            raise HTTPException(status_code=415, detail=f"Binary content is not allowed: {filename}")
     return content_type
 
 
@@ -189,7 +223,7 @@ async def bulk_upload(
         try:
             document = _save_one(db, file, content, collection_id, user, context.id)
             try:
-                ingest_document.delay(str(document.id))
+                ingest_document.delay(str(document.id), str(context.id))
             except Exception:
                 logger.exception("Could not schedule document ingestion for document %s", document.id)
                 document.status = "queued"
