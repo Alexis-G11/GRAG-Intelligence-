@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.core.config import settings
-from app.core.rate_limit import enforce_rate_limit
+from app.core.rate_limit import apply_auth_rate_limit, enforce_rate_limit
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -44,7 +44,8 @@ SUPABASE_REFRESH_COOKIE = "grag_supabase_refresh"
 
 
 @router.post("/auth/register", response_model=RegisterResponse, status_code=202)
-def register(payload: RegisterRequest, db: DbSession):
+def register(payload: RegisterRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="register", identity=str(payload.email))
     if settings.app_env.strip().lower() == "production":
         raise HTTPException(status_code=410, detail="Use Supabase Auth to create new accounts.")
     if not email_delivery_configured():
@@ -98,7 +99,8 @@ def register(payload: RegisterRequest, db: DbSession):
 
 
 @router.post("/auth/verify-email")
-def verify_email(payload: VerifyEmailRequest, db: DbSession):
+def verify_email(payload: VerifyEmailRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="verify-email", identity=hashlib.sha256(payload.token.encode("utf-8")).hexdigest())
     if settings.app_env.strip().lower() == "production":
         raise HTTPException(status_code=410, detail="Email verification is managed by Supabase Auth.")
     token_hash = hashlib.sha256(payload.token.encode("utf-8")).hexdigest()
@@ -144,7 +146,8 @@ def issue_session(db: Session, user: User) -> TokenResponse:
 
 
 @router.post("/auth/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: DbSession):
+def login(payload: LoginRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="login", identity=str(payload.email))
     enforce_rate_limit("auth-login", str(payload.email), limit=10, window_seconds=900)
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
@@ -161,7 +164,8 @@ def login(payload: LoginRequest, db: DbSession):
 
 
 @router.post("/auth/refresh", response_model=TokenResponse)
-def refresh_tokens(payload: RefreshRequest, db: DbSession):
+def refresh_tokens(payload: RefreshRequest, request: Request, db: DbSession):
+    apply_auth_rate_limit(request, action="refresh", identity=hash_refresh_token(payload.refresh_token))
     token_hash = hash_refresh_token(payload.refresh_token)
     session = db.scalar(
         select(AuthSession).where(AuthSession.refresh_token_hash == token_hash).with_for_update()
@@ -282,10 +286,12 @@ def _set_refresh_cookie(response: Response, refresh_token: str) -> None:
 @router.post("/auth/session")
 def exchange_supabase_session(
     payload: SupabaseSessionExchange,
+    request: Request,
     user: CurrentUser,
     response: Response,
     user_session_db: DbSession,
 ):
+    apply_auth_rate_limit(request, action="refresh", identity=hash_refresh_token(payload.refresh_token))
     if not settings.supabase_url or not settings.supabase_anon_key:
         raise HTTPException(status_code=503, detail="Supabase Auth is not configured")
     try:
@@ -321,6 +327,7 @@ def refresh_supabase_session(
     _validate_session_origin(request)
     if not refresh_token:
         raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
+    apply_auth_rate_limit(request, action="refresh", identity=hash_refresh_token(refresh_token))
     try:
         refreshed = httpx.post(
             f"{settings.supabase_url.rstrip('/')}/auth/v1/token?grant_type=refresh_token",
