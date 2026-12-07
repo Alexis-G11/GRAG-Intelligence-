@@ -70,4 +70,7 @@ Before production, pause the Celery worker and drain or discard old queued inges
 
 ## Security
 
+The API uses Secure HttpOnly refresh-token cookies, origin checks for refresh/logout, Redis-backed rate limits, per-organisation storage quotas, file-signature validation, and production startup checks for encrypted service connections. CI runs database/RLS integration tests, frontend builds, container builds, and dependency vulnerability audits.
+
+
 Never commit `.env`, credentials, real documents, or production data. Keep Supabase service-role credentials exclusively on the backend. Use strong unique production secrets, TLS, backups, monitoring, and an access-control review before launch.
