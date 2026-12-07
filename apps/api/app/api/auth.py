@@ -357,7 +357,7 @@ def refresh_supabase_session(
 def logout_supabase_session(
     request: Request,
     response: Response,
-    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(legacy_bearer)],
     refresh_token: Annotated[str | None, Cookie(alias=SUPABASE_REFRESH_COOKIE)] = None,
 ):
     _validate_session_origin(request)
