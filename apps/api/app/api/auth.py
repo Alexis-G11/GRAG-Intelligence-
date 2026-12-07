@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, require_roles
 from app.core.config import settings
+from app.core.rate_limit import enforce_rate_limit
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -51,6 +52,7 @@ def register(payload: RegisterRequest, db: DbSession):
         )
 
     email = str(payload.email).lower()
+    enforce_rate_limit("auth-register", email, limit=5, window_seconds=3600)
     generic_message = "If this email can be registered, a verification link will be sent shortly."
     if db.scalar(select(User).where(User.email == email)):
         return RegisterResponse(message=generic_message)
@@ -141,6 +143,7 @@ def issue_session(db: Session, user: User) -> TokenResponse:
 
 @router.post("/auth/login", response_model=TokenResponse)
 def login(payload: LoginRequest, db: DbSession):
+    enforce_rate_limit("auth-login", str(payload.email), limit=10, window_seconds=900)
     user = db.scalar(select(User).where(User.email == payload.email.lower()))
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
@@ -207,6 +210,8 @@ def link_legacy_account(
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Existing account session is invalid")
     user = db.get(User, legacy_user_id)
+    if user is not None:
+        enforce_rate_limit("auth-link", str(user.id), limit=5, window_seconds=3600)
     if user is None or not user.is_active or not user.email_verified:
         raise HTTPException(status_code=403, detail="Existing account is not eligible for linking")
     supabase_token = str(payload.get("supabase_access_token", ""))
