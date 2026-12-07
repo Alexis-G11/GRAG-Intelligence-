@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
+from app.core.rate_limit import enforce_rate_limit
 from app.models import Document, IngestionJob, User
 from sqlalchemy import select
 from app.services.audit import record_audit_event
@@ -185,6 +186,12 @@ async def upload_document(
     file: Annotated[UploadFile, File()],
     collection_id: Annotated[UUID | None, Form()] = None,
 ):
+    enforce_rate_limit(
+        "document-upload",
+        f"{context.id}:{user.id}",
+        limit=30,
+        window_seconds=3600,
+    )
     content = await file.read(MAX_FILE_SIZE + 1)
     try:
         document = _save_one(db, file, content, collection_id, user, context.id)
@@ -217,6 +224,12 @@ async def bulk_upload(
 ):
     if not files:
         raise HTTPException(status_code=400, detail="Select at least one file")
+    enforce_rate_limit(
+        "document-upload",
+        f"{context.id}:{user.id}",
+        limit=30,
+        window_seconds=3600,
+    )
     if len(files) > 50:
         raise HTTPException(status_code=413, detail="Maximum 50 files per batch")
 
