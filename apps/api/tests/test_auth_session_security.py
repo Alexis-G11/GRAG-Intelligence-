@@ -2,7 +2,6 @@ from fastapi import HTTPException, Response
 from starlette.requests import Request
 
 from app.api.auth import _set_refresh_cookie, _validate_session_origin
-from app.core import auth as unused_auth
 from app.core.config import settings
 
 
