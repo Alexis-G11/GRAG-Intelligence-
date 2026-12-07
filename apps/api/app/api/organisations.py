@@ -283,6 +283,21 @@ def update_member_role(
         raise HTTPException(status_code=404, detail="Organisation member not found")
     if user_id == admin.id and payload.role != "administrator":
         raise HTTPException(status_code=409, detail="You cannot remove your own administrator role")
+    if membership.role == "administrator" and payload.role != "administrator" and membership.status == "active":
+        active_admins = db.scalars(
+            select(OrganisationMembership)
+            .where(
+                OrganisationMembership.organisation_id == context.id,
+                OrganisationMembership.role == "administrator",
+                OrganisationMembership.status == "active",
+            )
+            .with_for_update()
+        ).all()
+        if len(active_admins) <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="This is the organisation's last active administrator. Promote another member first.",
+            )
     previous_role = membership.role
     membership.role = payload.role
     record_audit_event(
@@ -343,6 +358,21 @@ def update_member_status(
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Organisation member not found")
+    if not active and membership.role == "administrator" and membership.status == "active":
+        active_admins = db.scalars(
+            select(OrganisationMembership)
+            .where(
+                OrganisationMembership.organisation_id == context.id,
+                OrganisationMembership.role == "administrator",
+                OrganisationMembership.status == "active",
+            )
+            .with_for_update()
+        ).all()
+        if len(active_admins) <= 1:
+            raise HTTPException(
+                status_code=409,
+                detail="This is the organisation's last active administrator. Promote another member first.",
+            )
     previous_status = membership.status
     membership.status = "active" if active else "suspended"
     record_audit_event(
