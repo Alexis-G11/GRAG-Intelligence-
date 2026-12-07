@@ -1,6 +1,8 @@
 from functools import lru_cache
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -54,6 +56,16 @@ class Settings(BaseSettings):
     bootstrap_admin_password: str = ""
     platform_super_admin_email: str = ""
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_postgres_driver(cls, value: str) -> str:
+        value = str(value)
+        if value.startswith("postgres://"):
+            return value.replace("postgres://", "postgresql+psycopg://", 1)
+        if value.startswith("postgresql://"):
+            return value.replace("postgresql://", "postgresql+psycopg://", 1)
+        return value
+
 
 @lru_cache
 def get_settings() -> Settings:
@@ -92,3 +104,13 @@ def validate_runtime_configuration() -> None:
         raise RuntimeError("SUPABASE_URL must use HTTPS in production")
     if not settings.web_origin.startswith("https://"):
         raise RuntimeError("WEB_ORIGIN must use HTTPS in production")
+    database = urlparse(settings.database_url)
+    database_options = parse_qs(database.query)
+    if database.scheme != "postgresql+psycopg" or database_options.get("sslmode", [""])[0] not in {"require", "verify-ca", "verify-full"}:
+        raise RuntimeError("DATABASE_URL must use the psycopg driver and require TLS in production")
+    if urlparse(settings.redis_url).scheme != "rediss":
+        raise RuntimeError("REDIS_URL must use rediss:// TLS in production")
+    if urlparse(settings.neo4j_uri).scheme not in {"neo4j+s", "bolt+s"}:
+        raise RuntimeError("NEO4J_URI must use a TLS-enabled neo4j+s:// or bolt+s:// URI in production")
+    if not settings.llm_base_url.startswith("https://"):
+        raise RuntimeError("LLM_BASE_URL must use HTTPS in production")
