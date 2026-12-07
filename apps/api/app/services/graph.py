@@ -82,6 +82,14 @@ def delete_document_graph(document_id: str) -> None:
             "MATCH (d:Document {id: $id}) DETACH DELETE d",
             id=document_id,
         )
+        # Earlier releases deleted Document nodes without deleting their Chunk
+        # nodes. Such chunks have no ownership edge and must not remain in the
+        # vector index or graph-expansion paths.
+        driver.execute_query(
+            "MATCH (c:Chunk) "
+            "WHERE NOT EXISTS { MATCH (:Document)-[:HAS_CHUNK]->(c) } "
+            "DETACH DELETE c"
+        )
         # Prune only entities that have no remaining document/chunk evidence or
         # relationships. Shared knowledge from other documents is preserved.
         driver.execute_query(
