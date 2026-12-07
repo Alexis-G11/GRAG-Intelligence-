@@ -62,6 +62,7 @@ export default function App() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [authNotice, setAuthNotice] = useState("");
+  const [recoveryToken, setRecoveryToken] = useState("");
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [organisationId, setOrganisationId] = useState(() => sessionStorage.getItem("grag-organisation-id") ?? "");
 
@@ -73,8 +74,13 @@ export default function App() {
     const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
     const accessToken = fragment.get("access_token");
     const refreshToken = fragment.get("refresh_token") ?? "";
+    const authType = fragment.get("type");
     if (!accessToken) return;
     window.history.replaceState({}, "", window.location.pathname);
+    if (authType === "recovery") {
+      setRecoveryToken(accessToken);
+      return;
+    }
     fetch(API + "/api/v1/auth/me", { headers: { Authorization: "Bearer " + accessToken } })
       .then(async (response) => {
         const user = await response.json();
@@ -187,6 +193,32 @@ export default function App() {
     } catch (e) { setError(e instanceof Error ? e.message : "Login failed"); }
   }
 
+  async function requestPasswordReset(email: string) {
+    if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase Auth is not configured.");
+    const response = await fetch(SUPABASE_URL + "/auth/v1/recover?redirect_to=" + encodeURIComponent(window.location.origin), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+      body: JSON.stringify({ email }),
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.msg ?? data.message ?? "Could not request a password reset.");
+    }
+  }
+
+  async function completePasswordReset(password: string) {
+    if (!recoveryToken) throw new Error("The password-reset session is missing or expired. Request a new reset email.");
+    const response = await fetch(SUPABASE_URL + "/auth/v1/user", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + recoveryToken },
+      body: JSON.stringify({ password }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.msg ?? data.message ?? "Could not update your password.");
+    setRecoveryToken("");
+    setAuthNotice("Your password has been updated. Sign in with your new password.");
+  }
+
   async function register(fullName: string, email: string, password: string) {
     setError("");
     setAuthNotice("");
@@ -201,7 +233,8 @@ export default function App() {
     setAuthNotice("Check your email and confirm your account. After confirmation, sign in and create your organisation workspace.");
   }
 
-  if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} />;
+  if (recoveryToken) return <PasswordReset onSubmit={completePasswordReset} />;
+  if (!session) return <Login api={api} error={error} notice={authNotice} onLogin={login} onRegister={register} onForgotPassword={requestPasswordReset} />;
   const canManage = session.user.role === "administrator" || session.user.role === "manager";
   const canUpload = canManage || session.user.role === "analyst";
   return (
@@ -240,13 +273,14 @@ export default function App() {
 }
 
 function Login({
-  api, error, notice, onLogin, onRegister,
+  api, error, notice, onLogin, onRegister, onForgotPassword,
 }: {
   api: string;
   error: string;
   notice: string;
   onLogin: (email: string, password: string) => void;
   onRegister: (fullName: string, email: string, password: string) => Promise<void>;
+  onForgotPassword: (email: string) => Promise<void>;
 }) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
@@ -331,6 +365,14 @@ function Login({
         <button className="primary" type="submit" disabled={busy || (mode === "register" && (!passwordIsValid || password !== confirmPassword || fullName.trim().length < 2))}>
           {busy ? "Creating account…" : mode === "login" ? "Sign in" : "Create account"}
         </button>
+        {mode === "login" && (
+          <button type="button" className="link" disabled={busy || !email.trim()} onClick={async () => {
+            setBusy(true); setLocalError("");
+            try { await onForgotPassword(email); setLocalError("If this address has an account, a password-reset email will be sent."); }
+            catch (err) { setLocalError(err instanceof Error ? err.message : "Could not request a password reset."); }
+            finally { setBusy(false); }
+          }}>Forgot password?</button>
+        )}
         {mode === "login" ? (
           <div className="auth-switch">
             <span>Don't have an account?</span>
@@ -346,6 +388,31 @@ function Login({
       </form>
     </div>
   );
+}
+
+function PasswordReset({ onSubmit }: { onSubmit: (password: string) => Promise<void> }) {
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const valid = password.length >= 12 && /[A-Z]/.test(password) && /[a-z]/.test(password) && /[0-9]/.test(password) && /[^A-Za-z0-9\\s]/.test(password);
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setError("");
+    if (!valid || password !== confirmation) { setError("Use a strong password and make sure both entries match."); return; }
+    setBusy(true);
+    try { await onSubmit(password); window.location.reload(); }
+    catch (err) { setError(err instanceof Error ? err.message : "Password update failed."); }
+    finally { setBusy(false); }
+  }
+  return <div className="login-screen"><form className="login-card" onSubmit={submit}>
+    <div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">ACCOUNT RECOVERY</div>
+    <h1>Choose a new password.</h1><p>Use at least 12 characters, including uppercase, lowercase, a number and a special character.</p>
+    {error && <div className="alert error">{error}</div>}
+    <label>New password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
+    <label>Confirm new password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={confirmation} onChange={event=>setConfirmation(event.target.value)}/></label>
+    <button className="primary" disabled={busy || !valid || password!==confirmation}>{busy?"Updating…":"Update password"}</button>
+  </form></div>;
 }
 
 function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
