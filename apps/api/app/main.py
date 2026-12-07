@@ -2,6 +2,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from redis import Redis
 
 from app.api.assistant import router as assistant_router
 from app.api.auth import router as auth_router
@@ -23,6 +24,12 @@ from app.services.storage import ensure_bucket
 async def lifespan(_app: FastAPI):
     validate_runtime_configuration()
     validate_database_role()
+    if settings.app_env.strip().lower() == "production":
+        redis_client = Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=3)
+        try:
+            redis_client.ping()
+        finally:
+            redis_client.close()
     # Verify object storage before accepting uploads.
     ensure_bucket()
     ensure_graph_schema()
