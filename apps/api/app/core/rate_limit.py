@@ -1,4 +1,5 @@
 import hashlib
+import ipaddress
 
 from fastapi import HTTPException, Request, status
 from redis import Redis
@@ -81,7 +82,16 @@ def enforce_auth_rate_limits(
     identity: str | None = None,
 ) -> None:
     """Apply per-client and optional per-identity limits to auth endpoints."""
-    client_ip = request.client.host if request.client else "unknown"
+    # Render's public web-service ingress is fronted by Cloudflare. Prefer the
+    # single-address CF-Connecting-IP header supplied by that edge rather than
+    # X-Forwarded-For, whose chain can contain caller-supplied values.
+    forwarded_ip = request.headers.get("cf-connecting-ip", "").strip()
+    try:
+        client_ip = str(ipaddress.ip_address(forwarded_ip)) if forwarded_ip else ""
+    except ValueError:
+        client_ip = ""
+    if not client_ip:
+        client_ip = request.client.host if request.client else "unknown"
 
     limits = {
         "login": (60, 900, 10, 900),
