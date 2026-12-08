@@ -2,7 +2,7 @@
 
 Target: **Vercel** (web) · **Render** (API, Celery worker, private Key Value/Redis) ·
 **Supabase** (Auth, private Storage, PostgreSQL) · **Neo4j Aura** (graph + vectors) ·
-an OpenAI-compatible LLM provider.
+Google Gemini (default) or any OpenAI-compatible LLM provider.
 
 Everything in this repo is configuration. You only paste secrets into the provider
 dashboards. Never commit `.env` files or keys.
@@ -18,8 +18,8 @@ dashboards. Never commit `.env` files or keys.
 | `MIGRATION_DATABASE_URL` | Supabase > Connect > Session pooler, user `postgres.<project-ref>` | yes | no | no | empty |
 | `NEO4J_URI` | Aura console, `neo4j+s://xxxx.databases.neo4j.io` | yes | yes | no | `bolt://localhost:7687` |
 | `NEO4J_PASSWORD` | Aura credentials file shown once at creation | yes | yes | no | your local password |
-| `LLM_API_KEY` | your LLM provider | yes | yes | no | yes |
-| `LLM_MODEL`, `EMBEDDING_MODEL` | provider model names (embedding size must match `EMBEDDING_DIMENSIONS`, default 1536) | yes | yes | no | yes |
+| `LLM_API_KEY` | Google AI Studio (aistudio.google.com/apikey) for Gemini, or your OpenAI-compatible provider | yes | yes | no | yes |
+| `LLM_MODEL`, `EMBEDDING_MODEL` | provider model names, e.g. `gemini-3.6-flash` and `gemini-embedding-001` (Gemini embeddings are requested at `EMBEDDING_DIMENSIONS`, default 1536) | yes | yes | no | yes |
 | `PLATFORM_SUPER_ADMIN_EMAIL` | your own email (not secret) | yes | yes | no | yes |
 | `WEB_ORIGIN` | the Vercel URL, e.g. `https://grag.vercel.app` (no trailing slash) | yes | yes | no | `http://localhost:5173` |
 | `VITE_API_URL` | the Render API URL, e.g. `https://grag-api.onrender.com` | no | no | yes | `http://localhost:8000` |

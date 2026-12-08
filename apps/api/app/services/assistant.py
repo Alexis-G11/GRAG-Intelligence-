@@ -1,12 +1,37 @@
 from uuid import UUID
 
+from sqlalchemy import select
+
+from app.db.session import SessionLocal, set_current_organisation
+from app.models import Document, DocumentChunk
 from app.services.llm import chat_json
 from app.services.retrieval import hybrid_retrieve
+
+NO_DOCUMENTS_ANSWER = (
+    "There are no processed documents in this workspace yet. Upload a document on the "
+    "Documents page and wait until its status shows Indexed, then ask again."
+)
+
+
+def workspace_has_indexed_passages(organisation_id: UUID) -> bool:
+    with SessionLocal() as db:
+        set_current_organisation(db, organisation_id)
+        return (
+            db.scalar(
+                select(DocumentChunk.id)
+                .join(Document, Document.id == DocumentChunk.document_id)
+                .where(Document.organisation_id == organisation_id)
+                .limit(1)
+            )
+            is not None
+        )
 
 ANSWER_SYSTEM = """You are a careful document research assistant. Answer only from the supplied evidence. Every material factual claim must have one or more citations using [S1], [S2], etc. If evidence is incomplete, say what is unknown. Never invent citations, document contents, page numbers, dates, or relationships. Distinguish direct evidence from inference. Return JSON with keys answer, insufficient_evidence, and used_sources (an array of source labels)."""
 
 
 def answer_question(organisation_id: UUID, question: str) -> dict:
+    if not workspace_has_indexed_passages(organisation_id):
+        return {"answer": NO_DOCUMENTS_ANSWER, "insufficient_evidence": True, "sources": []}
     sources = hybrid_retrieve(organisation_id, question, limit=10)
     if not sources:
         return {

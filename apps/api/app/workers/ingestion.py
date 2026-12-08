@@ -1,7 +1,7 @@
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
-from celery import shared_task
 from sqlalchemy import delete
 
 from app.db.session import SessionLocal, set_current_organisation
@@ -13,11 +13,19 @@ from app.services.graph import (
     upsert_extracted_knowledge,
 )
 from app.services.knowledge_extraction import extract_entities_and_relations
-from app.services.llm import create_embeddings
+from app.services.llm import create_embeddings, describe_ai_error
 from app.services.storage import get_object_bytes, put_text_object
+from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 
-@shared_task(bind=True, max_retries=3, default_retry_delay=60)
+@celery_app.task(
+    name="app.workers.ingestion.ingest_document",
+    bind=True,
+    max_retries=3,
+    default_retry_delay=60,
+)
 def ingest_document(self, document_id: str, organisation_id: str) -> dict:
     tenant_id = UUID(organisation_id)
     with SessionLocal() as db:
@@ -111,7 +119,13 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             graph_chunks,
         )
         for chunk in graph_chunks:
-            extraction = extract_entities_and_relations(chunk["content"])
+            try:
+                extraction = extract_entities_and_relations(chunk["content"])
+            except Exception as exc:  # noqa: BLE001
+                # Passages are already searchable; a rate-limited or failed entity
+                # extraction only means fewer graph links for this chunk.
+                logger.warning("Entity extraction skipped for chunk %s: %s", chunk["id"], describe_ai_error(exc))
+                continue
             upsert_extracted_knowledge(organisation_id, document_id, chunk["id"], extraction)
 
         with SessionLocal() as db:
@@ -157,9 +171,9 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             )
             if document:
                 document.status = "failed"
-                document.processing_error = str(exc)[:2000]
+                document.processing_error = describe_ai_error(exc)[:2000]
             if job:
-                job.error_message = str(exc)[:2000]
+                job.error_message = describe_ai_error(exc)[:2000]
                 job.completed_at = None
                 job.stage = "retrying" if self.request.retries < self.max_retries else "failed"
             if document:

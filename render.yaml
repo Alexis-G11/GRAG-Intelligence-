@@ -14,9 +14,9 @@ envVarGroups:
       - key: NEO4J_USERNAME
         value: neo4j
       - key: LLM_PROVIDER
-        value: openai-compatible
+        value: gemini
       - key: LLM_BASE_URL
-        value: https://api.openai.com/v1
+        value: https://generativelanguage.googleapis.com/v1beta
       - key: EMBEDDING_DIMENSIONS
         value: "1536"
       - key: OCR_ENABLED

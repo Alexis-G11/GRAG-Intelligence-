@@ -1,9 +1,13 @@
+import logging
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentOrganisation, CurrentUser
 from app.services.assistant import answer_question
-from app.services.llm import LLMNotConfigured
+from app.services.llm import AIProviderError, LLMNotConfigured
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
 
@@ -37,7 +41,10 @@ def ask(
         return answer_question(context.id, payload.question.strip())
     except LLMNotConfigured as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except AIProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     except Exception as exc:
+        logger.exception("Assistant request failed")
         raise HTTPException(
             status_code=503,
             detail="The assistant could not complete the request. Check AI provider and graph services.",
