@@ -15,9 +15,11 @@ def _line(ok: bool, name: str, detail: str) -> bool:
 def check_ai() -> bool:
     from app.services.llm import chat_json, create_embeddings, describe_ai_error
 
-    host = urlparse(settings.llm_base_url).hostname or settings.llm_base_url
+    from app.services.llm import _base_url
+
+    host = urlparse(_base_url()).hostname or _base_url()
     print(
-        f"AI provider: {host} | chat model: {settings.llm_model or '(not set)'} | "
+        f"AI provider: {settings.llm_provider} ({host}) | chat model: {settings.llm_model or '(not set)'} | "
         f"embedding model: {settings.embedding_model or '(not set)'} | "
         f"EMBEDDING_DIMENSIONS={settings.embedding_dimensions} | "
         f"API key set: {'yes' if settings.llm_api_key else 'no'}"

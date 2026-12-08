@@ -55,3 +55,73 @@ def test_settings_ignore_stray_spaces_in_env_values(monkeypatch):
     loaded = Settings()
     assert loaded.embedding_model == "text-embedding-3-small"
     assert loaded.llm_model == "gpt-4.1-mini"
+
+
+def _gemini(monkeypatch, dims=1536):
+    monkeypatch.setattr(llm.settings, "llm_provider", "gemini")
+    monkeypatch.setattr(llm.settings, "llm_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(llm.settings, "llm_api_key", "test-key")
+    monkeypatch.setattr(llm.settings, "llm_model", "gemini-test-flash")
+    monkeypatch.setattr(llm.settings, "embedding_model", "gemini-embedding-001")
+    monkeypatch.setattr(llm.settings, "embedding_dimensions", dims)
+
+
+def test_gemini_embeddings_use_native_api_with_requested_dimensions(monkeypatch):
+    _gemini(monkeypatch)
+    seen = {}
+
+    def fake_post(url, headers, json, timeout):
+        seen.update(url=url, headers=headers, body=json)
+        request = httpx.Request("POST", url)
+        return httpx.Response(200, request=request, json={"embeddings": [{"values": [0.1] * 1536}] * len(json["requests"])})
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    vectors = llm.create_embeddings(["a", "b"], for_query=True)
+    assert len(vectors) == 2 and len(vectors[0]) == 1536
+    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents"
+    assert seen["headers"]["x-goog-api-key"] == "test-key"
+    assert seen["body"]["requests"][0]["outputDimensionality"] == 1536
+    assert seen["body"]["requests"][0]["taskType"] == "RETRIEVAL_QUERY"
+
+
+def test_gemini_chat_skips_thought_parts_and_parses_json(monkeypatch):
+    _gemini(monkeypatch)
+
+    def fake_post(url, headers, json, timeout):
+        assert url.endswith("/models/gemini-test-flash:generateContent")
+        assert json["generationConfig"]["responseMimeType"] == "application/json"
+        request = httpx.Request("POST", url)
+        parts = [{"text": "thinking...", "thought": True}, {"text": '{"answer": "ok", "used_sources": []}'}]
+        return httpx.Response(200, request=request, json={"candidates": [{"content": {"parts": parts}}]})
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    assert llm.chat_json("system", "user") == {"answer": "ok", "used_sources": []}
+
+
+def test_rate_limited_requests_are_retried(monkeypatch):
+    _gemini(monkeypatch)
+    monkeypatch.setattr(llm.time, "sleep", lambda _seconds: None)
+    calls = {"n": 0}
+
+    def fake_post(url, headers, json, timeout):
+        calls["n"] += 1
+        request = httpx.Request("POST", url)
+        if calls["n"] < 3:
+            return httpx.Response(429, request=request, headers={"retry-after": "1"})
+        return httpx.Response(200, request=request, json={"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}]})
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    assert llm.chat_json("system", "user") == {"ok": True}
+    assert calls["n"] == 3
+
+
+def test_persistent_rate_limit_explains_free_tier(monkeypatch):
+    _gemini(monkeypatch)
+    monkeypatch.setattr(llm.time, "sleep", lambda _seconds: None)
+
+    def fake_post(url, headers, json, timeout):
+        return httpx.Response(429, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(llm.httpx, "post", fake_post)
+    with pytest.raises(llm.AIProviderError, match="free tiers"):
+        llm.chat_json("system", "user")

@@ -40,7 +40,7 @@ def hybrid_retrieve(
     query: str,
     limit: int = 8,
 ) -> list[dict]:
-    vector = create_embeddings([query])[0]
+    vector = create_embeddings([query], for_query=True)[0]
     try:
         graph_hits = search_graph_chunks(organisation_id, vector, limit)
     except Exception:

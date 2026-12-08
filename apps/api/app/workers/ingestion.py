@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -15,6 +16,8 @@ from app.services.knowledge_extraction import extract_entities_and_relations
 from app.services.llm import create_embeddings, describe_ai_error
 from app.services.storage import get_object_bytes, put_text_object
 from app.workers.celery_app import celery_app
+
+logger = logging.getLogger(__name__)
 
 
 @celery_app.task(
@@ -116,7 +119,13 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             graph_chunks,
         )
         for chunk in graph_chunks:
-            extraction = extract_entities_and_relations(chunk["content"])
+            try:
+                extraction = extract_entities_and_relations(chunk["content"])
+            except Exception as exc:  # noqa: BLE001
+                # Passages are already searchable; a rate-limited or failed entity
+                # extraction only means fewer graph links for this chunk.
+                logger.warning("Entity extraction skipped for chunk %s: %s", chunk["id"], describe_ai_error(exc))
+                continue
             upsert_extracted_knowledge(organisation_id, document_id, chunk["id"], extraction)
 
         with SessionLocal() as db:
