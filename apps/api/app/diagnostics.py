@@ -2,6 +2,7 @@
 
 Run inside the API container:  docker compose exec api python -m app.diagnostics
 """
+import time
 from urllib.parse import urlparse
 
 from app.core.config import settings
@@ -31,10 +32,18 @@ def check_ai() -> bool:
     except Exception as exc:
         ok = _line(False, "Embeddings", describe_ai_error(exc))
     try:
+        started = time.monotonic()
         result = chat_json('Reply with JSON {"ok": true}.', "ping")
-        _line(True, "Chat model", f"answered {result}")
+        _line(True, "Chat model", f"answered {result} in {time.monotonic() - started:.1f}s")
     except Exception as exc:
         ok = _line(False, "Chat model", describe_ai_error(exc))
+    if settings.extraction_model:
+        try:
+            started = time.monotonic()
+            chat_json('Reply with JSON {"ok": true}.', "ping", model=settings.extraction_model)
+            _line(True, "Extraction model", f"{settings.extraction_model} answered in {time.monotonic() - started:.1f}s")
+        except Exception as exc:
+            _line(False, "Extraction model", f"{settings.extraction_model}: {describe_ai_error(exc)} (the chat model is used instead)")
     return ok
 
 

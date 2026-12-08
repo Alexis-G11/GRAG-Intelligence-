@@ -110,22 +110,45 @@ def _gemini_headers() -> dict:
     return {"x-goog-api-key": settings.llm_api_key, "Content-Type": "application/json"}
 
 
-def chat_json(system_prompt: str, user_prompt: str) -> dict[str, Any]:
-    if not settings.llm_api_key or not settings.llm_model:
+def _gemini_thinking_config(model: str) -> dict | None:
+    """Keep Gemini's built-in reasoning short: it is most of the waiting time."""
+    level = settings.llm_thinking_level.strip().lower()
+    if level in {"", "off", "default", "none"}:
+        return None
+    if "2.5" in model:
+        # Gemini 2.5 uses a token budget; 0 turns thinking off (not allowed on Pro).
+        return None if "pro" in model else {"thinkingBudget": 0}
+    return {"thinkingLevel": level}
+
+
+def chat_json(system_prompt: str, user_prompt: str, *, model: str | None = None) -> dict[str, Any]:
+    model = (model or settings.llm_model).strip()
+    if not settings.llm_api_key or not model:
         raise LLMNotConfigured(
             "Configure LLM_API_KEY and LLM_MODEL to enable automatic knowledge extraction and answer generation."
         )
     if is_gemini():
-        data = _post(
-            f"{_base_url()}/models/{_model_path(settings.llm_model)}:generateContent",
-            headers=_gemini_headers(),
-            body={
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                "generationConfig": {"temperature": 0, "responseMimeType": "application/json"},
-            },
-            what="answer generation",
-        )
+        generation_config: dict[str, Any] = {"temperature": 0, "responseMimeType": "application/json"}
+        thinking = _gemini_thinking_config(model)
+        body = {
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
+            "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+            "generationConfig": generation_config,
+        }
+        url = f"{_base_url()}/models/{_model_path(model)}:generateContent"
+        if thinking:
+            generation_config["thinkingConfig"] = thinking
+            try:
+                data = _post(url, headers=_gemini_headers(), body=body, what="answer generation")
+            except AIProviderError as exc:
+                if "HTTP 400" not in str(exc):
+                    raise
+                # This model does not accept the thinking setting; ask again without it.
+                logger.info("Model %s rejected thinkingConfig; retrying without it", model)
+                generation_config.pop("thinkingConfig", None)
+                data = _post(url, headers=_gemini_headers(), body=body, what="answer generation")
+        else:
+            data = _post(url, headers=_gemini_headers(), body=body, what="answer generation")
         candidates = data.get("candidates") or []
         if not candidates:
             reason = (data.get("promptFeedback") or {}).get("blockReason")
@@ -142,7 +165,7 @@ def chat_json(system_prompt: str, user_prompt: str) -> dict[str, Any]:
         f"{_base_url()}/chat/completions",
         headers={"Authorization": f"Bearer {settings.llm_api_key}"},
         body={
-            "model": settings.llm_model,
+            "model": model,
             "temperature": 0,
             "response_format": {"type": "json_object"},
             "messages": [

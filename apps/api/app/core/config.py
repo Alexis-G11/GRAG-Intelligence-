@@ -51,6 +51,12 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = ""
+    # Optional faster/cheaper model for entity extraction during ingestion (defaults to LLM_MODEL).
+    extraction_model: str = ""
+    # How many passages are sent for entity extraction at the same time.
+    extraction_concurrency: int = 4
+    # Gemini reasoning effort: "low" keeps answers fast; "off" sends no thinking setting.
+    llm_thinking_level: str = "low"
     embedding_model: str = ""
     embedding_dimensions: int = 1536
     ocr_enabled: bool = True
