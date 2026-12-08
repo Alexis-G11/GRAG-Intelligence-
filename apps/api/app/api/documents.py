@@ -5,13 +5,13 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentOrganisation, CurrentUser, DbSession, require_roles
 from app.core.config import settings
 from app.core.rate_limit import enforce_rate_limit
 from app.models import Document, IngestionJob, Organisation, User
-from sqlalchemy import func, select
 from app.services.audit import record_audit_event
 from app.services.documents import (
     create_document,
@@ -20,10 +20,9 @@ from app.services.documents import (
     list_documents,
 )
 from app.services.graph import delete_document_graph
-from app.services.ingestion_dispatch import enqueue_document_ingestion
+from app.services.ingestion_dispatch import enqueue_document_ingestion, publish_ingestion
 from app.services.storage import delete_object, store_upload
 from app.services.upload_validation import validate_upload_content
-from app.workers.ingestion import ingest_document
 
 logger = logging.getLogger(__name__)
 
@@ -239,7 +238,7 @@ def reindex_organisation_documents(
     queued = 0
     for document in documents:
         try:
-            ingest_document.delay(str(document.id), str(context.id))
+            publish_ingestion(document.id, context.id)
             queued += 1
         except Exception:
             logger.exception("Could not schedule reindex for document %s", document.id)

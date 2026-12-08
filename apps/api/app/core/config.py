@@ -18,7 +18,9 @@ _ENV_FILE = next(
 
 class Settings(BaseSettings):
     # Find the nearest repository/deployment .env without assuming a fixed container path.
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore")
+    # str_strip_whitespace: a stray space after a value in .env (for example
+    # "EMBEDDING_MODEL=text-embedding-3-small ") must not break provider calls.
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", str_strip_whitespace=True)
 
     app_name: str = "GRAG"
     app_env: str = "development"
