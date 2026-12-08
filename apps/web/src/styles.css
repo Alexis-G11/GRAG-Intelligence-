@@ -14,3 +14,4 @@
 .password-rules .rule span{width:13px;color:#718096;font-weight:700}
 .password-rules .rule.met,.password-rules .rule.met span{color:#83d1a8}
 .login-card .primary{width:100%}
+.answer-panel blockquote{margin:10px 0;padding:10px 14px;border-left:3px solid #b6a0f0;background:#151d2a;border-radius:0 7px 7px 0;font-size:12px;line-height:1.7;color:#e2e6ef}.answer-panel blockquote small{color:#9b88d8;font-size:10px}.source details{margin-top:6px}.source summary{font-size:10px;color:#8b99ad;cursor:pointer}

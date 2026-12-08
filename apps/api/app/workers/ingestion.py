@@ -1,9 +1,11 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import delete
 
+from app.core.config import settings
 from app.db.session import SessionLocal, set_current_organisation
 from app.models import Document, DocumentChunk, IngestionJob
 from app.services.extractors import chunk_pages, extract_document
@@ -18,6 +20,24 @@ from app.services.storage import get_object_bytes, put_text_object
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_one(chunk: dict) -> tuple[str, dict | None]:
+    try:
+        return chunk["id"], extract_entities_and_relations(chunk["content"])
+    except Exception as exc:  # noqa: BLE001
+        # Passages are already searchable; a rate-limited or failed entity
+        # extraction only means fewer graph links for this chunk.
+        logger.warning("Entity extraction skipped for chunk %s: %s", chunk["id"], describe_ai_error(exc))
+        return chunk["id"], None
+
+
+def extract_all(chunks: list[dict]) -> list[tuple[str, dict]]:
+    """Run entity extraction for several passages at once (EXTRACTION_CONCURRENCY)."""
+    workers = max(1, min(int(settings.extraction_concurrency), 8, len(chunks) or 1))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_extract_one, chunks))
+    return [(chunk_id, extraction) for chunk_id, extraction in results if extraction is not None]
 
 
 @celery_app.task(
@@ -118,15 +138,8 @@ def ingest_document(self, document_id: str, organisation_id: str) -> dict:
             {"id": document_id, "filename": filename, "checksum": checksum},
             graph_chunks,
         )
-        for chunk in graph_chunks:
-            try:
-                extraction = extract_entities_and_relations(chunk["content"])
-            except Exception as exc:  # noqa: BLE001
-                # Passages are already searchable; a rate-limited or failed entity
-                # extraction only means fewer graph links for this chunk.
-                logger.warning("Entity extraction skipped for chunk %s: %s", chunk["id"], describe_ai_error(exc))
-                continue
-            upsert_extracted_knowledge(organisation_id, document_id, chunk["id"], extraction)
+        for chunk_id, extraction in extract_all(graph_chunks):
+            upsert_extracted_knowledge(organisation_id, document_id, chunk_id, extraction)
 
         with SessionLocal() as db:
             set_current_organisation(db, tenant_id)

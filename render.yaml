@@ -19,6 +19,12 @@ envVarGroups:
         value: https://generativelanguage.googleapis.com/v1beta
       - key: EMBEDDING_DIMENSIONS
         value: "1536"
+      - key: EXTRACTION_MODEL
+        value: gemini-3.5-flash-lite
+      - key: EXTRACTION_CONCURRENCY
+        value: "4"
+      - key: LLM_THINKING_LEVEL
+        value: low
       - key: OCR_ENABLED
         value: "true"
       - key: MAX_UPLOAD_BYTES
