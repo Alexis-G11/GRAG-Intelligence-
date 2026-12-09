@@ -18,6 +18,7 @@ COPY pyproject.toml ./
 COPY app ./app
 COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
+COPY start-free.sh ./start-free.sh
 
 RUN python -m pip install --no-cache-dir .
 
