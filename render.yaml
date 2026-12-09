@@ -1,4 +1,8 @@
-# Render Blueprint for GRAG (API + Celery worker + private Key Value).
+# Render Blueprint for GRAG on Render's FREE plan (no card needed).
+# One free web service runs migrations, the Celery worker and the API together,
+# plus a free Key Value (Redis) for the queue. Free services sleep after 15 min idle
+# (the first request then takes about a minute) and have 512 MB RAM.
+# To move to a paid plan later: split the worker back out (see git history) and use plan: starter.
 # In Render: New > Blueprint > pick this repo. Render will ask for every `sync: false`
 # value once; paste secrets there (never commit them). See docs/DEPLOYMENT.md.
 
@@ -43,12 +47,14 @@ services:
     name: grag-api
     runtime: docker
     region: frankfurt
-    plan: starter
+    plan: free
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: ./apps/api
     healthCheckPath: /api/v1/health
-    # Runs as the schema owner (MIGRATION_DATABASE_URL). Take a database backup first.
-    preDeployCommand: alembic upgrade head
+    # Free instances have no pre-deploy step and no background workers, so start-free.sh
+    # runs migrations (as the schema owner, MIGRATION_DATABASE_URL), keeps one Celery
+    # worker running in the background (restarted if it exits), then starts the API.
+    dockerCommand: sh ./start-free.sh
     autoDeploy: false
     envVars:
       - fromGroup: grag-shared
@@ -82,48 +88,9 @@ services:
       - key: EMBEDDING_MODEL
         sync: false
 
-  - type: worker
-    name: grag-worker
-    runtime: docker
-    region: frankfurt
-    plan: starter
-    dockerfilePath: ./apps/api/Dockerfile
-    dockerContext: ./apps/api
-    dockerCommand: celery -A app.workers.celery_app.celery_app worker --loglevel=INFO --concurrency=2
-    autoDeploy: false
-    envVars:
-      - fromGroup: grag-shared
-      - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: grag-redis
-          property: connectionString
-      - key: WEB_ORIGIN
-        sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: SUPABASE_URL
-        sync: false
-      - key: SUPABASE_ANON_KEY
-        sync: false
-      - key: SUPABASE_SERVICE_ROLE_KEY
-        sync: false
-      - key: PLATFORM_SUPER_ADMIN_EMAIL
-        sync: false
-      - key: NEO4J_URI
-        sync: false
-      - key: NEO4J_PASSWORD
-        sync: false
-      - key: LLM_API_KEY
-        sync: false
-      - key: LLM_MODEL
-        sync: false
-      - key: EMBEDDING_MODEL
-        sync: false
-
   - type: keyvalue
     name: grag-redis
     region: frankfurt
-    plan: starter
+    plan: free
     maxmemoryPolicy: noeviction
-    ipAllowList: []   # private network only: reachable from grag-api and grag-worker
+    ipAllowList: []   # private network only
