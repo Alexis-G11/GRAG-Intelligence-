@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
-import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users, UploadCloud, Send, RefreshCw, LogOut } from "lucide-react";
+import { Activity, BookOpen, Boxes, Check, ChevronDown, Plus, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users, UploadCloud, Send, RefreshCw, LogOut } from "lucide-react";
 import logoUrl from "./assets/georag-logo.png";
 
 const API = import.meta.env.VITE_API_URL ?? "";
@@ -120,6 +120,9 @@ export default function App() {
   const [organisations, setOrganisations] = useState<Organisation[]>([]);
   const [organisationId, setOrganisationId] = useState(() => sessionStorage.getItem("grag-organisation-id") ?? "");
   const [workspaceRole, setWorkspaceRole] = useState("");
+  const [workspaceMenu, setWorkspaceMenu] = useState(false);
+  const [creatingWorkspace, setCreatingWorkspace] = useState(false);
+  const [newWorkspaceName, setNewWorkspaceName] = useState("");
 
   useEffect(() => {
     fetch(API + "/api/v1/health").then((r) => { if (!r.ok) throw new Error(); setApi("online"); }).catch(() => setApi("offline"));
@@ -294,11 +297,54 @@ export default function App() {
   const canManage = role === "administrator" || role === "manager";
   const canUpload = canManage || role === "analyst";
   const currentWorkspace = organisations.find((org) => org.id === organisationId);
+  async function switchWorkspace(id: string) {
+    setWorkspaceMenu(false);
+    if (id === organisationId) return;
+    const target = organisations.find((org) => org.id === id);
+    sessionStorage.setItem("grag-organisation-id", id);
+    setOrganisationId(id);
+    setWorkspaceRole(target?.role ?? "");
+    setPage("Overview");
+    setError("");
+    setNotice("");
+    try {
+      const current = await request("/organisations/current", session!.access_token);
+      setWorkspaceRole(current.role ?? "");
+      setNotice("Switched to " + (current.name ?? target?.name ?? "workspace") + ".");
+    } catch (err) { setError((err as Error).message); }
+  }
+  async function createWorkspace(event: FormEvent) {
+    event.preventDefault();
+    const name = newWorkspaceName.trim();
+    if (name.length < 2) { setError("Give the new workspace a name of at least 2 characters."); return; }
+    try {
+      const created: Organisation = await request("/organisations", session!.access_token, { method: "POST", body: JSON.stringify({ name }) });
+      setOrganisations((items) => [...items, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setNewWorkspaceName("");
+      setCreatingWorkspace(false);
+      sessionStorage.setItem("grag-organisation-id", created.id);
+      setOrganisationId(created.id);
+      setWorkspaceRole(created.role ?? "administrator");
+      setWorkspaceMenu(false);
+      setPage("Overview");
+      setError("");
+      setNotice("Created and switched to " + created.name + ".");
+    } catch (err) { setError((err as Error).message); }
+  }
   return (
     <div className="shell">
       <aside className="sidebar">
         <div className="brand"><img className="brand-icon brand-logo" src={logoUrl} alt="" /><div><b>GEORAG</b></div></div>
-        <div className="workspace"><span>{(currentWorkspace?.name ?? "W").slice(0, 1).toUpperCase()}</span><div><b>{currentWorkspace?.name ?? "Workspace"}</b><small>{organisations.length > 1 ? organisations.length + " workspaces" : "Private workspace"}</small></div><ChevronDown size={15} /></div>
+        <div className="workspace-switcher">
+          <button type="button" className={workspaceMenu ? "workspace open" : "workspace"} aria-haspopup="listbox" aria-expanded={workspaceMenu} onClick={() => setWorkspaceMenu((open) => !open)}><span>{(currentWorkspace?.name ?? "W").slice(0, 1).toUpperCase()}</span><div><b>{currentWorkspace?.name ?? "Workspace"}</b><small>{organisations.length > 1 ? organisations.length + " workspaces · switch" : "Private workspace"}</small></div><ChevronDown size={15} /></button>
+          {workspaceMenu && <div className="workspace-menu" role="listbox">
+            <small className="workspace-menu-label">YOUR WORKSPACES</small>
+            {organisations.map((org) => <button type="button" role="option" aria-selected={org.id === organisationId} key={org.id} className={org.id === organisationId ? "workspace-option current" : "workspace-option"} onClick={() => switchWorkspace(org.id)}><span>{org.name.slice(0, 1).toUpperCase()}</span><div><b>{org.name}</b><small>{org.role}</small></div>{org.id === organisationId && <Check size={14} />}</button>)}
+            {creatingWorkspace
+              ? <form className="workspace-create" onSubmit={createWorkspace}><input autoFocus placeholder="New workspace name" value={newWorkspaceName} maxLength={120} onChange={(e) => setNewWorkspaceName(e.target.value)} /><button className="primary" type="submit">Create</button></form>
+              : <button type="button" className="workspace-option add" onClick={() => setCreatingWorkspace(true)}><Plus size={14} /> New workspace</button>}
+          </div>}
+        </div>
         {["WORKSPACE", "INSIGHTS", "ADMINISTRATION", "PLATFORM"].map((group) => {
           const items = pages.filter((item) => item.group === group && (item.name !== "Users & Access" || role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin"));
           if (items.length === 0) return null;
@@ -314,11 +360,11 @@ export default function App() {
         <button className="profile-button" onClick={signOut}><span className="avatar">{session.user.full_name.slice(0,1).toUpperCase()}</span><span><b>{session.user.full_name}</b><small>{role}</small></span><LogOut size={16}/></button>
       </aside>
       <main>
-        <header><span>Workspace　/　<b>{page}</b></span><span className="header-tools">{organisations.length > 1 && <select value={organisationId} onChange={async (e) => { const id = e.target.value; sessionStorage.setItem("grag-organisation-id", id); setOrganisationId(id); setWorkspaceRole(""); setError(""); try { const current = await request("/organisations/current", session!.access_token); setWorkspaceRole(current.role ?? ""); } catch (err) { setError((err as Error).message); } }}>{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>}<span className={"api " + api}>● API {api}</span></span></header>
+        <header><span>Workspace　/　<b>{page}</b></span><span className="header-tools">{organisations.length > 1 && <select className="mobile-switch" aria-label="Switch workspace" value={organisationId} onChange={(e) => switchWorkspace(e.target.value)}>{organisations.map((org) => <option key={org.id} value={org.id}>{org.name}</option>)}</select>}<span className={"api " + api}>● API {api}</span></span></header>
         <div className="content">
           {error && <div className="alert error">{error}</div>}{notice && <div className="alert success">{notice}</div>}
           <div key={organisationId || "none"} style={{ display: "contents" }}>
-          {page === "Overview" && <Overview onNavigate={setPage} />}
+          {page === "Overview" && <Overview onNavigate={(next) => { setPage(next); setError(""); setNotice(""); }} canAdminister={role === "administrator"} canManage={canManage} />}
           {page === "Documents" && <Documents token={session.access_token} canUpload={canUpload} canManage={canManage} onNotice={setNotice} onError={setError} />}
           {page === "AI Assistant" && <Assistant token={session.access_token} onError={setError} />}
           {page === "Search" && <Assistant token={session.access_token} searchOnly onError={setError} />}
@@ -480,8 +526,9 @@ function PasswordReset({ invite = false, onSubmit }: { invite?: boolean; onSubmi
   </form></div>;
 }
 
-function Overview({ onNavigate }: { onNavigate: (page: Page) => void }) {
-  return <><div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div><h1>Good work starts with <em>understanding.</em></h1><p className="intro">Search across your organisation's knowledge, connect information, and find answers hidden between documents.</p><div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br/>The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => onNavigate("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30}/></div><span className="bubble one"><Files/>Documents</span><span className="bubble two"><GitBranch/>Relationships</span><span className="bubble three"><Sparkles/>Insights</span></div></div><div className="section-title"><div><h3>Your workspace</h3><p>Open the library to upload and manage organisational files.</p></div><button className="link" onClick={() => onNavigate("Documents")}>Open library →</button></div><div className="stats"><div className="stat"><div>Document library<Files/></div><strong>Open</strong><small>Upload and track processing</small></div><div className="stat"><div>AI research<Sparkles/></div><strong>Ready</strong><small>Requires configured model provider</small></div><div className="stat"><div>Knowledge graph<GitBranch/></div><strong>Explore</strong><small>After documents are indexed</small></div><div className="stat"><div>Administration<Users/></div><strong>Manage</strong><small>Users and workspace roles</small></div></div></>;
+function Overview({ onNavigate, canAdminister, canManage }: { onNavigate: (page: Page) => void; canAdminister: boolean; canManage: boolean }) {
+  const manageTarget: Page = canAdminister ? "Users & Access" : canManage ? "Settings" : "Activity";
+  return <><div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div><h1>Good work starts with <em>understanding.</em></h1><p className="intro">Search across your organisation's knowledge, connect information, and find answers hidden between documents.</p><div className="hero"><div><span className="eyebrow">YOUR KNOWLEDGE, CONNECTED</span><h2>One question.<br/>The whole picture.</h2><p>Bring scattered documents together. Ask complex questions and trace every answer back to its source.</p><button onClick={() => onNavigate("AI Assistant")}>Explore AI assistant ↗</button></div><div className="hero-graphic"><div className="core"><Boxes size={30}/></div><span className="bubble one"><Files/>Documents</span><span className="bubble two"><GitBranch/>Relationships</span><span className="bubble three"><Sparkles/>Insights</span></div></div><div className="section-title"><div><h3>Your workspace</h3><p>Open the library to upload and manage organisational files.</p></div><button className="link" onClick={() => onNavigate("Documents")}>Open library →</button></div><div className="stats"><button type="button" className="stat stat-link" onClick={() => onNavigate("Documents")}><div>Document library<Files/></div><strong>Open</strong><small>Upload and track processing →</small></button><button type="button" className="stat stat-link" onClick={() => onNavigate("AI Assistant")}><div>AI research<Sparkles/></div><strong>Ready</strong><small>Ask questions about your documents →</small></button><button type="button" className="stat stat-link" onClick={() => onNavigate("Knowledge Graph")}><div>Knowledge graph<GitBranch/></div><strong>Explore</strong><small>After documents are indexed →</small></button><button type="button" className="stat stat-link" onClick={() => onNavigate(manageTarget)}><div>Administration<Users/></div><strong>Manage</strong><small>{canAdminister ? "Users and workspace roles →" : canManage ? "Workspace settings →" : "Workspace activity →"}</small></button></div></>;
 }
 
 function Documents({ token, canUpload, canManage, onNotice, onError }: { token: string; canUpload: boolean; canManage: boolean; onNotice: (v:string)=>void; onError:(v:string)=>void }) {
