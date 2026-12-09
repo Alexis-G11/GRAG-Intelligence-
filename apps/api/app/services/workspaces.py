@@ -56,7 +56,7 @@ def personal_workspace_name(user: User) -> str:
 
 def ensure_personal_workspace(db: Session, user: User) -> None:
     """Give a user with no active workspace a personal one, so individuals can use
-    GRAG straight after sign-up. A personal workspace is an organisation of one,
+    GEORAG straight after sign-up. A personal workspace is an organisation of one,
     so tenant isolation is unchanged."""
 
     def has_workspace() -> bool:

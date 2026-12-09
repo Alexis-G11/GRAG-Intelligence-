@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     # "EMBEDDING_MODEL=text-embedding-3-small ") must not break provider calls.
     model_config = SettingsConfigDict(env_file=_ENV_FILE, extra="ignore", str_strip_whitespace=True)
 
-    app_name: str = "GRAG"
+    app_name: str = "GEORAG"
     app_env: str = "development"
     app_debug: bool = False
     web_origin: str = "http://localhost:5173"
