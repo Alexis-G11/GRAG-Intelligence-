@@ -17,7 +17,7 @@ def _ensure_default_workspace_membership(db, administrator: User) -> None:
     )
     if organisation is None:
         organisation = Organisation(
-            name="GRAG Default Workspace",
+            name="GEORAG Default Workspace",
             slug=DEFAULT_WORKSPACE_SLUG,
             created_by=administrator.id,
             status="active",

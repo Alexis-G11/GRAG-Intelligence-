@@ -1,3 +1,4 @@
+import logging
 import re
 import secrets
 from typing import Annotated
@@ -18,6 +19,7 @@ from app.services.audit import record_audit_event
 from app.services.workspaces import create_workspace
 
 router = APIRouter(prefix="/organisations", tags=["organisations"])
+logger = logging.getLogger(__name__)
 ALLOWED_MEMBER_ROLES = {"manager", "analyst", "viewer"}
 
 
@@ -188,6 +190,27 @@ def invite_member(
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=503, detail="Supabase invitation service is unavailable") from exc
     if response.status_code not in (200, 201):
+        try:
+            failure = response.json()
+        except ValueError:
+            failure = {}
+        error_code = str(failure.get("error_code") or "") if isinstance(failure, dict) else ""
+        logger.warning(
+            "Supabase invite failed: status=%s error_code=%s", response.status_code, error_code or "-"
+        )
+        if error_code in {"email_exists", "user_already_exists"} or response.status_code == 422:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This email already has an account. Ask them to sign in to GEORAG once, "
+                    "then invite them again to add them to this workspace."
+                ),
+            )
+        if response.status_code == 429 or error_code.startswith("over_"):
+            raise HTTPException(
+                status_code=429,
+                detail="Too many emails were sent recently. Please try the invitation again later.",
+            )
         raise HTTPException(status_code=502, detail="Supabase could not send the invitation")
     try:
         identity = response.json()

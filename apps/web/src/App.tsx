@@ -1,11 +1,12 @@
 import type { FormEvent } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { Activity, BookOpen, Boxes, ChevronDown, FileSearch, Files, GitBranch, LayoutDashboard, Search, Settings, ShieldCheck, Sparkles, Users, UploadCloud, Send, RefreshCw, LogOut } from "lucide-react";
+import logoUrl from "./assets/georag-logo.png";
 
 const API = import.meta.env.VITE_API_URL ?? "";
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL ?? "";
 const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY ?? "";
-const NETWORK_MESSAGE = "We can't reach the GRAG server right now. Check your connection and try again in a moment.";
+const NETWORK_MESSAGE = "We can't reach the GEORAG server right now. Check your connection and try again in a moment.";
 
 // FastAPI returns `detail` as a string, or as a list of validation errors (HTTP 422).
 // Never pass an object to Error(), which would show "[object Object]".
@@ -296,7 +297,7 @@ export default function App() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><div className="brand-icon"><Boxes size={22} /></div><div><b>GRAG</b></div></div>
+        <div className="brand"><img className="brand-icon brand-logo" src={logoUrl} alt="" /><div><b>GEORAG</b></div></div>
         <div className="workspace"><span>{(currentWorkspace?.name ?? "W").slice(0, 1).toUpperCase()}</span><div><b>{currentWorkspace?.name ?? "Workspace"}</b><small>{organisations.length > 1 ? organisations.length + " workspaces" : "Private workspace"}</small></div><ChevronDown size={15} /></div>
         {["WORKSPACE", "INSIGHTS", "ADMINISTRATION", "PLATFORM"].map((group) => {
           const items = pages.filter((item) => item.group === group && (item.name !== "Users & Access" || role === "administrator") && (item.name !== "Settings" || canManage) && (item.name !== "Platform Admin" || session.user.platform_role === "super_admin"));
@@ -327,7 +328,7 @@ export default function App() {
           {page === "Settings" && <SettingsPanel user={session.user} />}
           {page === "Platform Admin" && session.user.platform_role === "super_admin" && <PlatformPanel token={session.access_token} onError={setError} />}
           </div>
-          <footer>GRAG</footer>
+          <footer>GEORAG</footer>
         </div>
       </main>
     </div>
@@ -394,7 +395,7 @@ function Login({
   return (
     <div className="login-screen">
       <form className="login-card" onSubmit={submit}>
-        <div className="brand-icon"><Boxes size={24}/></div>
+        <img className="brand-icon brand-logo" src={logoUrl} alt="GEORAG" />
         <div className="eyebrow">PRIVATE DOCUMENT WORKSPACE</div>
         <h1>{mode === "login" ? "Welcome back." : "Create your account."}</h1>
         <p>{mode === "login" ? "Sign in to your knowledge workspace." : "Create a free account. Your private workspace is ready as soon as you sign in."}</p>
@@ -448,7 +449,7 @@ function Login({
             <button type="button" className="secondary" onClick={() => { setMode("login"); setLocalError(""); setResetNotice(""); onClearMessages(); }}>Back to Sign In</button>
           </div>
         )}
-        {api === "offline" && <small className="muted">We can't reach the GRAG server right now. Sign-in may not work until it is back.</small>}
+        {api === "offline" && <small className="muted">We can't reach the GEORAG server right now. Sign-in may not work until it is back.</small>}
       </form>
     </div>
   );
@@ -470,7 +471,7 @@ function PasswordReset({ invite = false, onSubmit }: { invite?: boolean; onSubmi
     finally { setBusy(false); }
   }
   return <div className="login-screen"><form className="login-card" onSubmit={submit}>
-    <div className="brand-icon"><Boxes size={24}/></div><div className="eyebrow">{invite ? "WELCOME TO GRAG" : "ACCOUNT RECOVERY"}</div>
+    <img className="brand-icon brand-logo" src={logoUrl} alt="GEORAG" /><div className="eyebrow">{invite ? "WELCOME TO GEORAG" : "ACCOUNT RECOVERY"}</div>
     <h1>{invite ? "Set your password." : "Choose a new password."}</h1><p>Use at least 12 characters, including uppercase, lowercase, a number and a special character.</p>
     {error && <div className="alert error">{error}</div>}
     <label>New password<input type="password" required minLength={12} maxLength={128} autoComplete="new-password" value={password} onChange={event=>setPassword(event.target.value)}/></label>
@@ -572,7 +573,7 @@ function PlatformPanel({token,onError}:{token:string;onError:(v:string)=>void}){
    try{await request("/platform/organisations/"+id+"/status",token,{method:"PATCH",body:JSON.stringify({status})});await load();}
    catch(e){onError((e as Error).message);}
  }
- return <><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Platform administration</h1><p className="intro">Manage organisations across the GRAG platform. This area is separate from organisation workspaces.</p>{overview&&<div className="stats"><div className="stat"><div>Organisations<Boxes/></div><strong>{overview.organisations}</strong></div><div className="stat"><div>Users<Users/></div><strong>{overview.users}</strong></div><div className="stat"><div>Memberships<ShieldCheck/></div><strong>{overview.memberships}</strong></div><div className="stat"><div>Active workspaces<Activity/></div><strong>{overview.active_organisations}</strong></div></div>}<div className="panel"><div className="table-head"><h3>All organisations</h3><button className="secondary" onClick={load}>Refresh</button></div>{organisations.map(org=><div className="user-row" key={org.id}><div><b>{org.name}</b><small>{org.slug} · Owner: {org.created_by_email??"Unknown"}</small></div><span className={"pill "+org.status}>{org.status}</span><button className="danger-link" onClick={()=>setStatus(org.id,org.status==="active"?"suspended":"active")}>{org.status==="active"?"Suspend":"Reactivate"}</button></div>)}</div></>;
+ return <><div className="eyebrow">PLATFORM OPERATIONS</div><h1>Platform administration</h1><p className="intro">Manage organisations across the GEORAG platform. This area is separate from organisation workspaces.</p>{overview&&<div className="stats"><div className="stat"><div>Organisations<Boxes/></div><strong>{overview.organisations}</strong></div><div className="stat"><div>Users<Users/></div><strong>{overview.users}</strong></div><div className="stat"><div>Memberships<ShieldCheck/></div><strong>{overview.memberships}</strong></div><div className="stat"><div>Active workspaces<Activity/></div><strong>{overview.active_organisations}</strong></div></div>}<div className="panel"><div className="table-head"><h3>All organisations</h3><button className="secondary" onClick={load}>Refresh</button></div>{organisations.map(org=><div className="user-row" key={org.id}><div><b>{org.name}</b><small>{org.slug} · Owner: {org.created_by_email??"Unknown"}</small></div><span className={"pill "+org.status}>{org.status}</span><button className="danger-link" onClick={()=>setStatus(org.id,org.status==="active"?"suspended":"active")}>{org.status==="active"?"Suspend":"Reactivate"}</button></div>)}</div></>;
 }
 
 function SettingsPanel({user}:{user:User}){return <><div className="eyebrow">SYSTEM CONFIGURATION</div><h1>Settings</h1><p className="intro">Deployment settings are managed by the server operator.</p><div className="panel"><h3>Signed-in account</h3><p>{user.full_name} · {user.email}</p><p className="muted">Role: {user.role}</p><p className="muted">AI provider keys, database credentials and storage secrets are configured on the backend and are never exposed in this browser.</p></div></>;}

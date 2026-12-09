@@ -2,7 +2,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 from app.core.config import settings
 from app.db.base import Base
@@ -55,6 +55,35 @@ def run_migrations_online() -> None:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
+            unlock_tables_without_policies(connection)
+
+
+# Supabase can switch on row-level security for every new table automatically. GEORAG
+# only isolates tenant tables, and those always carry explicit policies; a table with
+# RLS on but no policy would silently block the restricted app role (DATABASE_URL).
+# Turn RLS off again on such tables after every upgrade. Idempotent; tables with
+# policies are never touched. Supabase's public API roles stay revoked (0007).
+UNLOCK_TABLES_WITHOUT_POLICIES = """
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN
+    SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity
+      AND NOT EXISTS (
+        SELECT 1 FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname
+      )
+  LOOP
+    EXECUTE format('ALTER TABLE public.%I DISABLE ROW LEVEL SECURITY', t.relname);
+  END LOOP;
+END $$;
+"""
+
+
+def unlock_tables_without_policies(connection) -> None:
+    if connection.dialect.name != "postgresql":
+        return
+    connection.execute(text(UNLOCK_TABLES_WITHOUT_POLICIES))
 
 
 if context.is_offline_mode():

@@ -15,12 +15,12 @@ def send_verification_email(recipient: str, full_name: str, token: str) -> None:
 
     verification_url = f"{settings.web_origin.rstrip('/')}/?verify={quote(token, safe='')}"
     message = EmailMessage()
-    message["Subject"] = "Verify your GRAG account"
+    message["Subject"] = "Verify your GEORAG account"
     message["From"] = settings.smtp_from_email
     message["To"] = recipient
     message.set_content(
         f"Hello {full_name},\n\n"
-        "Please verify your email address to activate your GRAG account.\n\n"
+        "Please verify your email address to activate your GEORAG account.\n\n"
         f"{verification_url}\n\n"
         "This link expires in 24 hours. If you did not create this account, you can ignore this message."
     )
