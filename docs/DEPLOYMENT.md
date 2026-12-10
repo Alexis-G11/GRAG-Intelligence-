@@ -20,6 +20,7 @@ dashboards. Never commit `.env` files or keys.
 | `NEO4J_PASSWORD` | Aura credentials file shown once at creation | yes | yes | no | your local password |
 | `LLM_API_KEY` | Google AI Studio (aistudio.google.com/apikey) for Gemini, or your OpenAI-compatible provider | yes | yes | no | yes |
 | `LLM_MODEL`, `EMBEDDING_MODEL` | provider model names, e.g. `gemini-3.6-flash` and `gemini-embedding-001` (Gemini embeddings are requested at `EMBEDDING_DIMENSIONS`, default 1536) | yes | yes | no | yes |
+| `EMBEDDING_REQUESTS_PER_MINUTE`, `EMBEDDING_TOKENS_PER_MINUTE`, `EXTRACTION_REQUESTS_PER_MINUTE` | optional pacing so indexing stays under the Gemini free tier (defaults 80, 24000, 12; `0` = no limit). Raise them on a paid tier | optional | optional | no | optional |
 | `PLATFORM_SUPER_ADMIN_EMAIL` | your own email (not secret) | yes | yes | no | yes |
 | `WEB_ORIGIN` | the Vercel URL, e.g. `https://grag.vercel.app` (no trailing slash) | yes | yes | no | `http://localhost:5173` |
 | `VITE_API_URL` | the Render API URL, e.g. `https://grag-api.onrender.com` | no | no | yes | `http://localhost:8000` |
