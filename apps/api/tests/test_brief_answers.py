@@ -89,7 +89,7 @@ def test_extraction_model_and_parallel_extraction(monkeypatch):
     monkeypatch.setattr(
         knowledge_extraction,
         "chat_json",
-        lambda _s, _u, model=None: seen_models.append(model) or {"entities": [{"name": "GRAG", "type": "Product"}], "relationships": []},
+        lambda _s, _u, model=None, **_k: seen_models.append(model) or {"entities": [{"name": "GRAG", "type": "Product"}], "relationships": []},
     )
     chunks = [{"id": f"c{i}", "content": f"passage {i}"} for i in range(6)]
     chunks[2]["content"] = "FAIL"

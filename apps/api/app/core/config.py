@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     extraction_model: str = ""
     # How many passages are sent for entity extraction at the same time.
     extraction_concurrency: int = 4
+    # Pacing for free AI tiers (0 = no limit). Defaults sit below Gemini's free tier:
+    # gemini-embedding-001 allows about 100 requests and 30,000 tokens a minute, and
+    # free flash-lite models about 15 requests a minute.
+    embedding_requests_per_minute: int = 80
+    embedding_tokens_per_minute: int = 24000
+    embedding_batch_size: int = 100
+    extraction_requests_per_minute: int = 12
     # Gemini reasoning effort: "low" keeps answers fast; "off" sends no thinking setting.
     llm_thinking_level: str = "low"
     embedding_model: str = ""

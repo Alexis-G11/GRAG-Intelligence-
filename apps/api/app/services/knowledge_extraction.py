@@ -14,12 +14,14 @@ def canonical_entity_key(name: str, entity_type: str) -> str:
 
 def extract_entities_and_relations(text: str) -> dict[str, Any]:
     try:
-        result = chat_json(ENTITY_SYSTEM, text[:12000], model=settings.extraction_model or None)
+        result = chat_json(
+            ENTITY_SYSTEM, text[:12000], model=settings.extraction_model or None, background=True
+        )
     except AIProviderError as exc:
         # A mistyped or unavailable EXTRACTION_MODEL falls back to the main model.
         if not settings.extraction_model or not any(code in str(exc) for code in ("HTTP 400", "HTTP 404")):
             raise
-        result = chat_json(ENTITY_SYSTEM, text[:12000])
+        result = chat_json(ENTITY_SYSTEM, text[:12000], background=True)
     entities = []
     lookup = {}
     for item in result.get("entities", []):
